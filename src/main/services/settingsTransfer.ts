@@ -21,18 +21,18 @@ export class SettingsTransferService {
   readonly inventory: InventoryPreferencesStore
   readonly language: LanguagePreferencesStore
   readonly backups: SettingsBackupStore
-  readonly routing: RoutingService
+  readonly routing: Pick<RoutingService, 'root' | 'statePath' | 'state' | 'status' | 'applyAutomatically'>
   readonly scan: () => Promise<Application[]>
   readonly available: (file: string) => Promise<boolean>
   private session?: ImportSession
-  constructor(routing: RoutingService, scan: () => Promise<Application[]>, available: (file: string) => Promise<boolean> = async file => fs.stat(file).then(stat => stat.isFile(), () => false)) {
+  constructor(routing: SettingsTransferService['routing'], scan: () => Promise<Application[]>, available: (file: string) => Promise<boolean> = async file => fs.stat(file).then(stat => stat.isFile(), () => false)) {
     this.routing = routing; this.scan = scan; this.available = available
     this.inventory = new InventoryPreferencesStore(routing.root)
     this.language = new LanguagePreferencesStore(routing.root)
     this.backups = new SettingsBackupStore(routing.root)
   }
   private async fingerprint() {
-    return digest(JSON.stringify(await Promise.all(['state.json', 'inventory.json', 'preferences.json'].map(file => readOptional(path.join(this.routing.root, file))))))
+    return digest(JSON.stringify(await Promise.all([this.routing.statePath, ...['inventory.json', 'preferences.json'].map(file => path.join(this.routing.root, file))].map(readOptional))))
   }
   async snapshot(): Promise<SettingsSnapshot> {
     const before = await this.fingerprint()

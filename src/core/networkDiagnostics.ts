@@ -7,6 +7,8 @@ export function diagnosticContextKey(status?: IntegrationStatus, error = ''): st
     mode: status?.mode, tun: status?.tun, revision: status?.revision, configuration: status?.configurationFingerprint, group: status?.proxyGroup,
     rulesLoaded: status?.rulesLoaded, pending: status?.pending?.id, recoveryRequired: status?.pending?.recoveryRequired,
     recoveryReady: status?.recoveryReady, dataIssue: status?.dataIssue,
+    local: status?.localRouting && [status.localRouting.upstream?.state, status.localRouting.upstream?.client, status.localRouting.upstreamPort,
+      status.localRouting.entries.map(entry => [entry.id, entry.listening])],
     outlets: Object.entries(status?.outlets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, outlet]) => [name, outlet.kind, outlet.node, outlet.chain]) })
 }
 export function diagnosticStaleReason(checkedAt: string, sameContext: boolean, now: number): 'changed' | 'expired' | undefined {
