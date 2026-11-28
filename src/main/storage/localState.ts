@@ -35,21 +35,31 @@ export async function withLock<T>(root: string, action: () => Promise<T>): Promi
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
       const text = await readOptional(lock)
       try {
-        const pid = JSON.parse(text ?? '{}').pid
-        if (Number.isInteger(pid) && pid > 0) {
-          try { process.kill(pid, 0) } catch (err) {
-            if ((err as NodeJS.ErrnoException).code === 'ESRCH' && await readOptional(lock) === text) await fs.rm(lock, { force: true })
-          }
-        } else if (!text?.trim()) {
-          // 写入 PID 前崩溃会留下空锁；只清理超过一分钟且内容未变化的空锁。
+        if (!text?.trim()) {
+          // 写入 PID 前崩溃会留下空锁；只清理超过 10 秒且内容未变化的空锁（低于 15 秒等待上限，避免死锁）。
           const stat = await fs.stat(lock)
-          if (Date.now() - stat.mtimeMs > 60000 && await readOptional(lock) === text) await fs.rm(lock, { force: true })
+          if (Date.now() - stat.mtimeMs > 10000 && await readOptional(lock) === text) await fs.rm(lock, { force: true })
+        } else {
+          const pid = JSON.parse(text).pid
+          if (Number.isInteger(pid) && pid > 0) {
+            try { process.kill(pid, 0) } catch (err) {
+              if ((err as NodeJS.ErrnoException).code === 'ESRCH' && await readOptional(lock) === text) await fs.rm(lock, { force: true })
+            }
+          }
         }
       } catch { /* 不删除无法确认归属的锁。 */ }
       await new Promise(resolve => setTimeout(resolve, 250)); continue
     }
-    try { await handle.writeFile(JSON.stringify({ pid: process.pid })); return await action() }
-    finally { await handle.close(); await fs.rm(lock, { force: true }) }
+    try {
+      await handle.writeFile(JSON.stringify({ pid: process.pid }))
+      await handle.sync()
+      await handle.close()
+      handle = undefined
+      return await action()
+    } finally {
+      if (handle) await handle.close().catch(() => {})
+      await fs.rm(lock, { force: true }).catch(() => {})
+    }
   }
   throw new Error('另一个应用或恢复操作仍在运行，请稍后重试。')
 }

@@ -88,7 +88,9 @@ export class ApplicationIconService {
   private async save(index: IconIndex) { await atomicWrite(path.join(this.root, 'index.json'), JSON.stringify(index, null, 2)) }
   private async store(data: unknown, directory: 'cache' | 'custom', method?: LocalIconMethod): Promise<StoredImage> {
     const image = normalizeIconPng(data, directory === 'cache' && method === 'package'), hash = digest(image.bytes)
-    await atomicWrite(path.join(this.root, directory, `${hash}.png`), image.bytes)
+    const file = path.join(this.root, directory, `${hash}.png`)
+    const existing = await fs.readFile(file).catch(() => undefined)
+    if (!existing || digest(existing) !== hash) await atomicWrite(file, image.bytes)
     return { hash, width: image.width, height: image.height, method, contrastAdjusted: image.contrastAdjusted, updatedAt: new Date().toISOString() }
   }
 
@@ -154,16 +156,23 @@ export class ApplicationIconService {
   private async scanAndCache(): Promise<ApplicationScanResult> {
     const result = await this.scan()
     result.applications.forEach(validateApplication)
+    // 内容寻址 PNG 写入在锁外完成，避免数百个图标同步刷盘导致长时间占用 index 锁。
+    const storedIcons = new Map<string, { automatic?: StoredImage; extractionFailed: boolean }>()
+    for (const app of result.applications) {
+      const key = keyFor(app.id)
+      try { storedIcons.set(key, { automatic: await this.store(app.icon, 'cache', app.iconMethod), extractionFailed: false }) }
+      catch { storedIcons.set(key, { extractionFailed: true }) }
+    }
     await withLock(this.root, async () => {
       const index = await this.readIndex()
       for (const entry of index.applications) if (entry.origin === 'scan') entry.available = false
       for (const app of result.applications) {
         const key = keyFor(app.id), old = index.applications.find(entry => entry.key === key)
         const builtin = matchApplicationIcon(app)
+        const stored = storedIcons.get(key)
         const entry: IconRecord = { ...old, key, applicationId: app.id, path: app.path, name: app.name, processes: app.processes, publisher: app.publisher,
-          category: app.category || builtin?.category || '其他应用', origin: 'scan', available: true }
-        try { entry.automatic = await this.store(app.icon, 'cache', app.iconMethod); entry.extractionFailed = false }
-        catch { entry.extractionFailed = true }
+          category: app.category || builtin?.category || '其他应用', origin: 'scan', available: true,
+          ...(stored?.automatic ? { automatic: stored.automatic } : {}), extractionFailed: stored?.extractionFailed ?? true }
         if (old) index.applications[index.applications.indexOf(old)] = entry
         else index.applications.push(entry)
       }
