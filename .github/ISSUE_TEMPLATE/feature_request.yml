@@ -11,3 +11,9 @@ body:
     id: suggestion
     attributes:
       label: 期望的操作方式
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 怎样判断这个功能有效？
+      description: 可写一个成功例子，以及失败或取消后应该看到的结果。
+      placeholder: 例如应用收到第一份响应后显示已验证。恢复后原有入口仍可使用。
