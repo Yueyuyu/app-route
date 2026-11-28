@@ -4,7 +4,11 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parseSettingsText, parseSettingsSnapshot, settingsFileLimit } from '../src/core/settingsTransfer.ts'
+import { changedUpgradeSettings } from '../src/core/upgradeSettings.ts'
 import { SettingsTransferService } from '../src/main/services/settingsTransfer.ts'
+import { LocalRoutingService } from '../src/main/services/localRoutingService.ts'
+import net from 'node:net'
+import { once } from 'node:events'
 import { RoutingService } from '../src/main/services/routingService.ts'
 import { InventoryPreferencesStore } from '../src/main/services/inventoryPreferences.ts'
 import type { SettingsSnapshot } from '../src/shared/settings.ts'
@@ -15,6 +19,46 @@ import { settingsDifferences } from '../src/core/settingsDifferences.ts'
 
 const application: Application = { id: 'local-id', name: '本机音乐', path: 'C:\\Apps\\Music\\Music.exe', processes: ['Music.exe'], category: '音乐娱乐', mode: 'rule', source: 'scan' }
 const snapshot = (): SettingsSnapshot => ({ app: 'AppRoute', kind: 'approute-settings', version: 1, createdAt: '2026-11-12T00:00:00Z', applications: [{ name: '导入音乐', path: application.path, category: '音乐娱乐', mode: 'direct', favorite: true }], language: 'fr' })
+
+test('本地备份恢复选中应用的原端口及可选上游；端口被占用时整批保留原设置', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'app-local-backups-'))
+  const create = (name: string) => new LocalRoutingService(path.join(root, name), undefined, undefined, async () => [])
+  const source = create('source'), dest = create('destination')
+  t.after(async () => { source.close(); dest.close(); await fs.rm(root, { recursive: true, force: true }) })
+  const transfer = (router: LocalRoutingService) => new SettingsTransferService(router, async () => [application], async () => true)
+  const sourceTransfer = transfer(source), target = transfer(dest)
+  const settings = await source.setUpstream({ revision: 'initial', mode: 'manual', port: 7897 })
+  const routed = await source.applyAutomatically({ revision: settings.revision, applications: [{ ...application, mode: 'proxy' }] })
+  const port = routed.status.localRouting!.entries[0].port
+  const backup = await sourceTransfer.backups.create(await sourceTransfer.snapshot(), 'manual')
+  const { snapshot: saved } = await sourceTransfer.backups.read(backup)
+  assert.deepEqual(saved.localUpstream, { mode: 'manual', port: 7897 })
+  assert.equal(saved.applications[0].localPort, port)
+  assert.equal(changedUpgradeSettings(saved, { ...saved, localUpstream: { mode: 'auto' }, applications: saved.applications.map(app => ({ ...app, localPort: undefined })) }), 2)
+  const preview = await target.preview(saved)
+  const request = { token: preview.token, keys: ['0'], applyRouting: true, restoreUpstream: true, restoreStrategy: false, restoreLanguage: false }
+  await assert.rejects(target.import(request), /端口/)
+  assert.equal((await dest.status()).revision, 'initial')
+  source.close()
+  await target.import(request)
+  const after = await dest.status()
+  assert.equal(after.localRouting!.entries[0].port, port)
+  assert.deepEqual([after.localRouting!.upstream!.mode, after.localRouting!.upstream!.port], ['manual', 7897])
+  const listener = net.connect(port, '127.0.0.1')
+  await once(listener, 'connect'); listener.destroy()
+  const oldFile = { ...saved, localUpstream: undefined, applications: saved.applications.map(app => ({ ...app, localPort: undefined })) }
+  const legacy = await target.preview(oldFile)
+  await target.import({ ...request, restoreUpstream: false, token: legacy.token })
+  assert.deepEqual((await target.snapshot()).localUpstream, saved.localUpstream)
+  assert.equal((await dest.status()).localRouting!.entries[0].port, port)
+  const onlyUpstream = await target.preview({ ...saved, applications: [], localUpstream: { mode: 'auto' } })
+  await target.import({ ...request, token: onlyUpstream.token, keys: [] })
+  assert.equal((await dest.status()).localRouting!.upstream!.mode, 'auto')
+  assert.equal((await dest.status()).localRouting!.entries[0].port, port)
+  const ignored = await target.preview(saved)
+  await target.import({ ...request, token: ignored.token, restoreUpstream: false })
+  assert.equal((await dest.status()).localRouting!.upstream!.mode, 'auto')
+})
 
 test('失效路径重绑拒绝已管理目标和临时应用，既有路径仍有效时不替换', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'approute-rebind-')); t.after(() => fs.rm(root, { recursive: true, force: true }))

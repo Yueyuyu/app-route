@@ -5,6 +5,10 @@
 
 [Download](#download) · [Quick start](docs/guide/en/quickstart.md) · [Documentation](https://yueyuyu.github.io/app-route/en/) · [FAQ](docs/guide/en/faq.md) · [Report an issue](https://github.com/Yueyuyu/app-route/issues/new/choose)
 
+**An opt-in Windows x64 experimental build adds per-app routing. Live validation with WeChat and QQ Music is pending.** Select Direct or Use upstream next to WeChat or QQ Music and approve the bundled Windows component on first use. AppRoute detects the active FlClash or Clash data port. [Connection steps](docs/guide/en/quickstart.md)
+
+The downloads and screenshots below describe the published 0.2.0-preview.2 release.
+
 AppRoute discovers installed apps and lets you choose **Clash rules, Direct, or Follow group**, with separate rule and connection verification. It works with an existing **Clash Party / Mihomo** setup and supplies no proxy nodes or subscriptions.
 
 > **Windows preview · experimental macOS version.** No publisher signing, Apple notarization or auto-update. Real Mac routing and recovery still need device testing. [Support and limitations](docs/guide/en/install.md#support)

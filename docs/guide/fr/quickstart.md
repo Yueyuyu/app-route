@@ -1,5 +1,18 @@
 # Premiers pas
 
+## Version source actuelle
+
+Dans la version expérimentale distincte de routage par processus pour Windows x64, ouvrez le client proxy et choisissez un mode dans la liste. Autorisez le composant intégré à la demande de Windows. Actualisez l’application ou lancez la lecture. Les détails indiquent le processus vérifié, la route et l’heure. Les points d’accès manuels existants disposent d’une action pour passer au routage par application.
+
+### Points d’accès HTTP manuels et autres plateformes
+
+Lancez FlClash ou Clash. L’accueil affiche le client détecté et son port. Si plusieurs clients fonctionnent, AppRoute suit le proxy système. En cas d’ambiguïté, choisissez un client par son nom dans les paramètres des points d’accès. Si vous aviez fixé un port, activez la détection automatique au même endroit. Choisissez la connexion directe ou le proxy amont, cliquez sur le nom de l’application puis copiez l’adresse dans ses propres réglages de proxy HTTP. Cette adresse reste valable quand vous changez de client. Ouvrez une nouvelle connexion. « Trafic transmis » confirme un transfert sur ce port. Rétablissez le proxy initial dans chaque application raccordée avant de fermer ses points d’accès.
+
+**Aucun trafic relayé** indique que le mode est enregistré et que le point d’accès n’a encore relayé aucune connexion. Cliquez sur **Comment se connecter** pour voir son adresse. Pour une application sans réglage de proxy HTTP individuel, le choix du mode dans AppRoute ne suffit pas à acheminer son trafic.
+
+## Version publiée 0.2.0-preview.2
+
+
 Objectif : configurer une application et distinguer une règle chargée d’une connexion vérifiée.
 
 1. Démarrez Clash Party, vérifiez sa propre connexion et gardez le mode Règles.
@@ -23,7 +36,7 @@ Le premier enregistrement de la surcharge persistante peut nécessiter de quitte
 
 Sans connexion observée, consultez la [FAQ](faq.md). En cas de problème réseau, utilisez la [restauration](maintenance.md#recovery).
 
-## Vérification et options par application (version source)
+## Vérification par application dans l’ancien adaptateur client
 
 Ces fonctions ne figurent pas dans l’installateur publié 0.2.0-preview.2.
 

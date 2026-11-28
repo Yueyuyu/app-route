@@ -327,7 +327,7 @@ try {
    await strategy.getByRole('radio').nth(2).check()
    await layout(locale + '-strategy-advanced'); await screenshot(locale + '-strategy-advanced')
    await page.keyboard.press('Escape'); await page.locator('.ant-drawer-body:visible').waitFor({ state: 'hidden' })
-   await page.locator('.routing-summary-actions button').filter({ hasText: labels[7] }).click()
+   await page.locator('.routing-panel').getByRole('button', { name: labels[7] }).click()
    await page.locator('.ant-modal-container:visible').waitFor(); await screenshot(locale + '-recovery')
    await page.locator('.ant-modal-container:visible').getByRole('button', { name: new RegExp(labels[8].split('').join('\\s*')) }).click()
    await page.locator('.heading-actions button').filter({ hasText: labels[9] }).click()

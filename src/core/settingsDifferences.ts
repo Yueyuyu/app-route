@@ -13,5 +13,6 @@ export function settingsDifferences(current: SettingsApplication, incoming: Sett
     const before = display(current.domainExceptions), after = display(incoming.mode === 'rule' ? [] : incoming.domainExceptions)
     if (before !== after) differences.push({ field: 'domainExceptions', before, after })
   }
+  if (incoming.localPort !== undefined && current.localPort !== incoming.localPort) differences.push({ field: 'localPort', before: String(current.localPort ?? '—'), after: String(incoming.localPort) })
   return differences
 }

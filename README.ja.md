@@ -5,6 +5,10 @@
 
 [ダウンロード](#ダウンロード) · [クイックスタート](docs/guide/ja/quickstart.md) · [ドキュメント](https://yueyuyu.github.io/app-route/ja/) · [よくある質問](docs/guide/ja/faq.md) · [問題を報告](https://github.com/Yueyuyu/app-route/issues/new/choose)
 
+**Windows x64 の専用実験ビルドでアプリ別ルーティングを検証中です。WeChat と QQ Music の実機試験は未完了です。** WeChat や QQ Music の行で直接接続または上流を選びます。初回に内蔵コンポーネントを承認すると、一覧から切り替えられます。FlClash や Clash のデータポートは自動で検出します。[接続手順](docs/guide/ja/quickstart.md)
+
+以下のダウンロードと画像は公開済みの 0.2.0-preview.2 に対応します。
+
 AppRoute は端末のアプリを検出し、**Clash のルール・直接接続・グループに追従**を選択できます。ルールの読み込みと実際の新規接続を分けて確認します。設定済みの **Clash Party / Mihomo** が必要です。ノードやサブスクリプションは提供しません。
 
 > **Windows はプレビュー版、macOS は実験版です。** 発行者署名、Apple 公証、自動更新はありません。Mac 実機での振り分けと復旧は未検証です。[対応範囲](docs/guide/ja/install.md#support)

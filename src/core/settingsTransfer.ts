@@ -3,6 +3,7 @@ import { processPathKey } from '../shared/applicationIdentity.ts'
 import { isLanguagePreference } from '../shared/i18n/language.ts'
 import { validateProxyStrategy } from './proxyStrategy.ts'
 import { validProcessPath } from './processFamily.ts'
+import { validPort, validUpstreamPreference } from '../shared/upstream.ts'
 import type { SettingsSnapshot } from '../shared/settings.ts'
 
 export const settingsFileLimit = 2 * 1024 * 1024
@@ -16,17 +17,25 @@ export function parseSettingsSnapshot(input: unknown): SettingsSnapshot {
   const createdAt = value.createdAt ?? value.exportedAt
   if (typeof createdAt !== 'string' || createdAt.length > 40 || !Number.isFinite(Date.parse(createdAt))) throw new Error('设置文件的时间格式无效。')
   const paths = new Set<string>()
+  const ports = new Set<number>()
+  const preference = value.localUpstream
+  if (preference !== undefined && !validUpstreamPreference(preference)) throw new Error('上游选择无效。')
   const applications = value.applications.map((item: any) => {
     if (!item || !text(item.name, 200) || !text(item.category, 100) || !['rule', 'direct', 'proxy'].includes(item.mode) ||
         (item.path !== undefined && !validProcessPath(item.path)) || (item.favorite !== undefined && typeof item.favorite !== 'boolean')) throw new Error('设置文件含有无效的应用资料。')
     if (item.path) { const key = processPathKey(item.path); if (paths.has(key)) throw new Error('设置文件含有重复的应用路径。'); paths.add(key) }
     const domainExceptions = item.domainExceptions === undefined ? undefined : validateDomainExceptions(item.domainExceptions)
     if (item.mode === 'rule' && domainExceptions?.length) throw new Error('沿用原有规则时不能包含应用域名例外。')
-    return { ...(domainExceptions ? { domainExceptions } : {}), name: item.name, category: item.category, mode: item.mode, ...(item.path ? { path: item.path } : {}), ...(item.favorite === undefined ? {} : { favorite: item.favorite }) }
+    if (item.localPort !== undefined) {
+      if (!validPort(item.localPort) || item.localPort < 1024 || item.mode === 'rule' || ports.has(item.localPort) || item.localPort === preference?.port) throw new Error('本地端口冲突，请重新选择。')
+      ports.add(item.localPort)
+    }
+    return { ...(item.localPort === undefined ? {} : { localPort: item.localPort }), ...(domainExceptions ? { domainExceptions } : {}), name: item.name, category: item.category, mode: item.mode, ...(item.path ? { path: item.path } : {}), ...(item.favorite === undefined ? {} : { favorite: item.favorite }) }
   })
   if (value.language !== undefined && !isLanguagePreference(value.language)) throw new Error('设置文件的显示语言无效。')
   if (value.missingTargetAction !== undefined && !['block', 'original'].includes(value.missingTargetAction)) throw new Error('设置文件的代理失效策略无效。')
   return { app: 'AppRoute', kind: 'approute-settings', version: 1, createdAt, applications,
+    ...(preference ? { localUpstream: { mode: preference.mode, ...(preference.mode === 'manual' ? { port: preference.port } : {}) } } : {}),
     ...(value.scope === 'routing' ? { scope: 'routing' as const } : {}),
     ...(value.language === undefined ? {} : { language: value.language }),
     ...(value.proxyStrategy === undefined ? {} : { proxyStrategy: validateProxyStrategy(value.proxyStrategy) }),

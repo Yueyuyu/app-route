@@ -5,6 +5,8 @@ import { configuredProxySelections, type ProxyInfo } from '../../core/managedRou
 export interface RuntimeConfig { mode: string; 'mixed-port': number; 'find-process-mode'?: string; tun?: { enable: boolean }; [key: string]: unknown }
 export interface RuntimeRule { type: string; payload: string; proxy: string; extra?: { disabled?: boolean } }
 export interface RuntimeConnection { metadata: { process?: string; processPath?: string; host?: string; destinationIP?: string }; chains: string[]; start: string; rule: string; rulePayload: string }
+export interface MihomoHttpEndpoint { host: '127.0.0.1'; port: number; secret?: string }
+export type MihomoTarget = string | MihomoHttpEndpoint
 
 export async function discoverPipe(): Promise<string> {
   if (process.platform === 'darwin') return discoverMacSocket()
@@ -30,12 +32,33 @@ export async function discoverMacSocket(directory = '/tmp', uid = process.getuid
 
 export class MihomoRuntime {
   readonly pipe: string
-  constructor(pipe: string) { this.pipe = pipe }
+  readonly httpEndpoint?: MihomoHttpEndpoint
+  constructor(target: MihomoTarget) {
+    if (typeof target === 'string') {
+      this.pipe = target
+    } else {
+      if (target.host !== '127.0.0.1' || !Number.isInteger(target.port) || target.port < 1 || target.port > 65535) {
+        throw new Error('控制端口或密钥格式无效。')
+      }
+      this.pipe = `http://127.0.0.1:${target.port}`
+      this.httpEndpoint = target
+    }
+  }
   request<T>(method: string, endpoint: string, body?: unknown): Promise<T> {
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body)
-      const req = http.request({ socketPath: this.pipe, path: endpoint, method, timeout: 12000,
-        headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {} }, res => {
+      const headers: Record<string, string | number> = {}
+      if (payload) {
+        headers['Content-Type'] = 'application/json'
+        headers['Content-Length'] = Buffer.byteLength(payload)
+      }
+      if (this.httpEndpoint?.secret) {
+        headers.Authorization = `Bearer ${this.httpEndpoint.secret}`
+      }
+      const options: http.RequestOptions = this.httpEndpoint
+        ? { host: '127.0.0.1', port: this.httpEndpoint.port, path: endpoint, method, timeout: 12000, headers }
+        : { socketPath: this.pipe, path: endpoint, method, timeout: 12000, headers }
+      const req = http.request(options, res => {
         let data = ''; let size = 0
         res.setEncoding('utf8')
         res.on('data', chunk => { size += Buffer.byteLength(chunk); if (size > 16 * 1024 * 1024) req.destroy(new Error('内核响应过大')); else data += chunk })
@@ -45,7 +68,7 @@ export class MihomoRuntime {
           try { resolve(data ? JSON.parse(data) : undefined) } catch { reject(new Error('内核响应格式错误。')) }
         })
       })
-      req.on('error', () => reject(new Error('无法连接 Clash Party 内核。')))
+      req.on('error', () => reject(new Error(this.httpEndpoint ? '无法连接本机 Mihomo 控制接口。' : '无法连接 Clash Party 内核。')))
       req.on('timeout', () => req.destroy(new Error('内核请求超时。')))
       req.end(payload)
     })

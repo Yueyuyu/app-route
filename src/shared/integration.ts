@@ -2,6 +2,8 @@ import type { ManagedDomainException } from './domainExceptions.ts'
 import type { Application, RouteMode } from './application.ts'
 import type { ProxyStrategy, StrategyNode } from './proxyStrategy.ts'
 import type { TemporaryRoute } from './temporaryRouting.ts'
+import type { UpstreamStatus } from './upstream.ts'
+import type { DetectedProxyClient } from './proxyClient.ts'
 
 export interface ManagedApplication {
   id: string
@@ -61,6 +63,8 @@ export interface ConnectionObservation {
   allUseOldNode: boolean
 }
 export interface IntegrationStatus {
+  /** 本地入口仅证明流量经过该端口，不推断使用者的进程身份或上游节点。 */
+  localRouting?: { upstream?: UpstreamStatus; upstreamPort?: number; legacyCount?: number; windows?: import('./windowsProcessRouting.ts').WindowsRoutingStatus; entries: { id: string; port: number; listening: boolean; lastForwardedAt?: string; processRoute?: import('./windowsProcessRouting.ts').ProcessRouteState }[] }
   observedAt?: string
   observations?: Record<string, ConnectionObservation>
   /** 当前客户端配置的指纹；用于识别同名组/节点下的订阅变化，不含配置原文。 */
@@ -95,5 +99,7 @@ export interface IntegrationStatus {
   recoveryPath: string
   warning?: string
   lastRecovery?: string
+  clients?: DetectedProxyClient[]
+  activeClient?: DetectedProxyClient
 }
 export interface DiagnosticCheck { name: string; ok: boolean; detail: string }

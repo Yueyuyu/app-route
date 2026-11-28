@@ -1,10 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Application } from '../../shared/application'
 import type { ApplicationIconState } from '../../shared/applicationIcon'
+import { settingsError } from '../settingsError'
 
+import type { DesktopArgs } from '../../shared/desktopContract'
+
+type IconAction = 'state' | 'scan' | 'register' | 'replace' | 'reset'
 let session: string | undefined
-async function iconRequest(action: string, body?: unknown): Promise<ApplicationIconState> {
-  if (window.appRoute) return window.appRoute.request(`icons.${action}` as import('../../shared/desktop').DesktopAction, body)
+async function iconRequest<K extends IconAction>(action: K, ...args: DesktopArgs<`icons.${NoInfer<K>}`>): Promise<ApplicationIconState> {
+  const body = args[0]
+  if (window.appRoute) return window.appRoute.request(`icons.${action}` as const, ...args)
   if (body !== undefined && !session) {
     const response = await fetch('/api/icons/session', { headers: { 'X-AppRoute-UI': '1' } })
     if (!response.ok) throw new Error('无法建立图标管理会话，请刷新页面。')
@@ -38,7 +43,7 @@ export function ApplicationIconsProvider({ applications, children, onResolved }:
   const refresh = useCallback(async () => {
     const current = ++sequence.current
     try { const result = await iconRequest('state'); if (current === sequence.current) { setState(result); setError('') } }
-    catch (e) { if (current === sequence.current) setError(e instanceof Error ? e.message : '图标读取失败') }
+    catch (e) { if (current === sequence.current) setError(settingsError(e, '图标读取失败')) }
   }, [])
   // 草稿中的模式变化不触发图标写入；旧 data URL 首次登记后可迁移到本机缓存。
   const identities = JSON.stringify(applications.map(({ id, name, processes, category, source, icon }) => ({ id, name, processes, category, source, ...(icon?.startsWith('data:image/png;base64,') ? { icon } : {}) })))
@@ -51,15 +56,15 @@ export function ApplicationIconsProvider({ applications, children, onResolved }:
         const items = JSON.parse(identities) as Application[]
         for (let i = 0; i < items.length && active; i += 20) await iconRequest('register', { applications: items.slice(i, i + 20) })
         if (active) await refresh()
-      } catch (e) { if (active) setError(e instanceof Error ? e.message : '图标登记失败') }
+      } catch (e) { if (active) setError(settingsError(e, '图标登记失败')) }
     }
     const frame = window.requestAnimationFrame(() => { timer = window.setTimeout(() => void register(), 0) })
     return () => { active = false; window.cancelAnimationFrame(frame); window.clearTimeout(timer) }
   }, [identities, refresh])
-  async function mutate(action: string, body: unknown) {
+  async function mutate<K extends 'scan' | 'replace' | 'reset'>(action: K, ...args: DesktopArgs<`icons.${NoInfer<K>}`>) {
     setBusy(true); setError(''); const current = ++sequence.current
-    try { const result = await iconRequest(action, body); if (current === sequence.current) { setState(result); setFailedImages([]) } }
-    catch (e) { setError(e instanceof Error ? e.message : '图标操作失败'); throw e }
+    try { const result = await iconRequest(action, ...args); if (current === sequence.current) { setState(result); setFailedImages([]) } }
+    catch (e) { setError(settingsError(e, '图标操作失败')); throw e }
     finally { setBusy(false) }
   }
   const reportFailure = useCallback((url: string) => setFailedImages(current => current.includes(url) ? current : [...current, url]), [])

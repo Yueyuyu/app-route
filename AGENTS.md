@@ -1,10 +1,14 @@
 # AppRoute 开发规则
 
+## 当前分流边界
+
+生产桌面、开发预览和离线恢复使用 `LocalRoutingService`。常规构建使用回环入口。Windows x64 的单独实验构建提供可选的 AppRoute 进程分流服务。服务只接收本机当前用户的应用选择，离线恢复时撤销运行会话。AppRoute 管理自己的回环监听与设置，上游识别只读系统代理、监听进程和现有 HTTP/混合端口配置。首次自动跟随，用户可以按客户端名称或端口固定上游。生产识别入口是 `src/main/platform/upstreamDiscovery.ts`。旧适配器的控制接口探测、覆写、重载和守护仅用于显式注入隔离目录与运行时的测试。
+
 ## 先读什么
 
 阅读 `README.md` 了解当前可运行能力，阅读 `docs/PROJECT.md`、`docs/ARCHITECTURE.md` 和 `docs/COMPATIBILITY.md` 了解产品及适配边界。功能状态以 `docs/ROADMAP.md` 为准；完成对应功能时同步更新。
 
-当前为 0.2 集成测试版：已实现 Clash Party / Mihomo 运行控制、专属覆写、试运行与独立离线恢复；本机正常重启及两份真实订阅往返切换已观察到规则重新生成，稳定状态下正常睡眠唤醒已验收；成功远程订阅刷新、未确认事务跨睡眠及完整兼容矩阵仍待完成。已有本机 Windows 安装流程及 macOS 双架构实验性构建，Mac 真实分流尚未验收；适配边界见 `docs/MACOS.md`，尚未签名或发布稳定安装版。
+以下为旧版 0.2 集成测试记录：已实现 Clash Party / Mihomo 运行控制、专属覆写、试运行与独立离线恢复；本机正常重启及两份真实订阅往返切换已观察到规则重新生成，稳定状态下正常睡眠唤醒已验收；成功远程订阅刷新、未确认事务跨睡眠及完整兼容矩阵仍待完成。已有本机 Windows 安装流程及 macOS 双架构实验性构建，Mac 真实分流尚未验收；适配边界见 `docs/MACOS.md`，尚未签名或发布稳定安装版。
 
 2026-11-12 已完成最终 Windows 桌面交互复验；当前远程订阅返回 HTTP 403，失败保留检查通过，但不得当作成功更新验收。后续先查 `docs/VERIFICATION.md`，区分远端拒绝、配置再生成与真实睡眠证据，不重复改写用户配置来掩盖验收缺口。
 
@@ -12,7 +16,7 @@
 
 重载必须通过 `MihomoRuntime.reload`：它先同步已经处于自动状态的组，避免 Mihomo 读回失效前的固定节点缓存；明确固定及手选组不改动。不要绕过此入口直接写 `/configs`。隔离回归脚本为 `scripts/verify-runtime-selections.mjs`，原始 API 只用于独立实例的问题对照。
 
-涉及品牌图标、艺术字或复用视觉效果时，先读 `docs/design/README.md`、`docs/design/app-icon.md` 和 `docs/design/wordmark.md`。AppRoute 沿用已确认原图；跨项目的通用风格按字标规范中的 UI Design Lab 来源提交、ID 与版本读取，不把字标图片当作可安装字体。
+当前导航与桌面品牌资产以 `docs/design/README.md` 的资源清单为准。复用历史艺术字或 02 深灰蓝图标时，再读 `docs/design/wordmark.md` 和 `docs/design/app-icon.md`。跨项目的通用风格按字标规范中的 UI Design Lab 来源提交、ID 与版本读取。
 
 ## 语言与维护
 

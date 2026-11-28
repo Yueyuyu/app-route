@@ -25,12 +25,12 @@ export function SettingsBackupsPanel({ busy, setBusy, revision, onPreview }: Pro
     try {
       const body = backup ? { id: backup.id, fingerprint: backup.fingerprint } : undefined
       if (action === 'create') { await window.appRoute!.request('settings.backup-create'); void message.success(t('备份已创建')) }
-      if (action === 'preview') onPreview(await window.appRoute!.request('settings.backup-preview', body))
-      if (action === 'export') {
-        const result = await window.appRoute!.request<{ saved: boolean }>('settings.backup-export', body)
+      if (action === 'preview' && body) onPreview(await window.appRoute!.request('settings.backup-preview', body))
+      if (action === 'export' && body) {
+        const result = await window.appRoute!.request('settings.backup-export', body)
         if (result.saved) void message.success(t('设置已导出'))
       }
-      if (action === 'delete') { await window.appRoute!.request('settings.backup-delete', body); void message.success(t('备份已删除')) }
+      if (action === 'delete' && body) { await window.appRoute!.request('settings.backup-delete', body); void message.success(t('备份已删除')) }
       if (action === 'create' || action === 'delete') await refresh()
     } catch (error) { setError(settingsError(error, '备份操作失败，请刷新后重试。')) }
     finally { setBusy(false) }

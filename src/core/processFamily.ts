@@ -10,8 +10,8 @@ export function validProcessPath(value: unknown): value is string {
     !value.split(/[\\/]/).includes('..')
 }
 
-/** 只有主程序的后代且位于同一安装目录内才归入该应用；共享宿主不按名称扩张。 */
-export function identifyProcessFamily(app: Application, running: RunningProcess[], previousPaths: string[] = []): Application {
+/** 运行进程还须匹配父子关系；目录外仅接收平台层核实过的产品专属路径。 */
+export function identifyProcessFamily(app: Application, running: RunningProcess[], previousPaths: string[] = [], verifiedExternal: string[] = []): Application {
   if (!validProcessPath(app.path)) throw new Error('无法确认主程序路径，请重新扫描或填写完整 exe 路径。')
   const primary = normalizeProcessPath(app.path)
   const directory = macApplicationBundle(primary) ? macApplicationBundle(primary)! + '/' : path.win32.dirname(primary) + '\\'
@@ -21,13 +21,15 @@ export function identifyProcessFamily(app: Application, running: RunningProcess[
     for (const p of running) if (!familyIds.has(p.pid) && familyIds.has(p.parentPid)) { familyIds.add(p.pid); changed = true }
     if (!changed) break
   }
+  const external = new Set(verifiedExternal.map(normalizeProcessPath))
+  const belongs = (file: string) => validProcessPath(file) && (normalizeProcessPath(file).startsWith(directory) || external.has(normalizeProcessPath(file)))
   const paths = new Map<string, string>([[primary, app.path]])
-  // 仅延续本工具曾核实过的同目录身份；不信任页面传来的 processPaths。
-  for (const value of previousPaths) if (validProcessPath(value) && normalizeProcessPath(value).startsWith(directory)) paths.set(normalizeProcessPath(value), value)
+  // 只延续后台保存的路径；产品数据目录中的组件还须重新核对签名。
+  for (const value of previousPaths) if (belongs(value)) paths.set(normalizeProcessPath(value), value)
   const warnings: string[] = []
   for (const p of running) {
     if (!familyIds.has(p.pid) || normalizeProcessPath(p.path) === primary) continue
-    if (validProcessPath(p.path) && normalizeProcessPath(p.path).startsWith(directory)) paths.set(normalizeProcessPath(p.path), p.path)
+    if (belongs(p.path)) paths.set(normalizeProcessPath(p.path), p.path)
     else warnings.push('发现目录外的辅助进程，未自动接管共享程序。')
   }
   if (paths.size > 40) throw new Error('辅助进程数量异常，未修改规则。')

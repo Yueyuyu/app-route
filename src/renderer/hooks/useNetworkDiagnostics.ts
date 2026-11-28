@@ -27,7 +27,7 @@ export function useNetworkDiagnostics(status: IntegrationStatus | undefined, err
     if (running.current) return false
     running.current = true; setBusy(true); setReport(undefined)
     try {
-      const checks = await integrationRequest<DiagnosticCheck[]>('diagnose', {})
+      const checks = await integrationRequest('diagnose', {})
       const completed = Date.now()
       setNow(completed); setReport({ checks, checkedAt: new Date(completed).toISOString(), context })
       return true

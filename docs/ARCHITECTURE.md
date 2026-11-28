@@ -1,8 +1,16 @@
 # 架构与目录职责
 
+## 当前桌面数据流
+
+应用自有 HTTP 代理设置 → AppRoute 回环入口 → 直接连接或本机上游。`upstreamDiscovery.ts` 读取系统代理和监听进程，`upstreamPorts.ts` 筛选 HTTP 数据端口。`LocalRoutingService` 为新连接解析当前上游，保留应用入口地址。浏览器开发预览使用独立的数据目录。桌面与离线恢复只写 AppRoute 数据，历史客户端适配器只在隔离测试中使用。
+
+Windows x64 的独立实验构建也可从选中应用的进程进入同一个出口。`platform/windows/processRouter.ts` 管理已授权的精确路径、规则与当前会话，`platform/windows/network` 实现随包提供的系统服务。界面只接收选中应用的进程、协议、时间和字节数。组件构建入口为 `scripts/build-windows-routing.mjs`。开发预览与临时测试资料默认无法启动系统分流。
+
 ## 运行形态
 
-单仓库 TypeScript + React + Ant Design。桌面版由 Electron 窗口、受限 preload IPC 与独立 Node 后台组成；加载打包的本地资源，不开启 HTTP 端口。Vite 本机服务仅供开发预览。没有云后端。
+单仓库 TypeScript + React + Ant Design。桌面版由 Electron 窗口、受限 preload IPC 与独立 Node 后台组成；界面加载打包的本地资源。专属 HTTP 代理端口按应用配置监听。Vite 本机服务仅供开发预览。没有云后端。
+
+页面调用的操作、所需参数和返回类型定义在 [桌面 IPC 契约](../src/shared/desktopContract.ts)。主进程与 Node 后台在分派前校验消息。开发预览的分流写入复用同一校验和业务处理入口。
 
 | 目录 | 职责 |
 | --- | --- |

@@ -2,20 +2,27 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { SettingsTransferService } from '../../src/main/services/settingsTransfer.ts'
+import type { RoutingState } from '../../src/main/services/routingService.ts'
 import { SettingsScenarios } from '../../src/main/services/settingsScenarios.ts'
 import { UpgradeVerificationService } from '../../src/main/services/upgradeVerification.ts'
 import type { Application } from '../../src/shared/application.ts'
-import type { RoutingService } from '../../src/main/services/routingService.ts'
+import type { IntegrationStatus } from '../../src/shared/integration.ts'
 
 /** 真实导入/资料/备份服务 + 内存路由替身。此文件没有内核适配器，绝不连接真实代理。 */
-export async function createSettingsFixture(root: string, applications: Application[], status: any) {
+export async function createSettingsFixture(root: string, applications: Application[], status: IntegrationStatus) {
   const profile = process.env.APPROUTE_DATA_DIR!
   if (!path.resolve(profile).startsWith(path.resolve(root) + path.sep) || !path.basename(root).startsWith('settings-ui-')) throw new Error('设置验收必须使用独立目录')
-  const state = { version: 1, revision: 'fixture', managed: status.managed, proxyGroup: 'Demo group', missingTargetAction: 'block' }
-  const routing = { root: profile, state: async () => state, status: async () => ({ ...status, dataIssue: await fs.access(path.join(root, 'block-upgrade')).then(() => true, () => false) }), applyAutomatically: async (input: unknown) => {
-    await fs.writeFile(path.join(root, 'routing-request.json'), JSON.stringify(input))
-    return { outcome: 'applied' }
-  } } as unknown as RoutingService
+  const state: RoutingState = { version: 1, revision: 'fixture', managed: status.managed, proxyGroup: 'Demo group', missingTargetAction: 'block' }
+  const statePath = path.join(profile, 'state.json')
+  await fs.writeFile(statePath, JSON.stringify(state))
+  const routing: SettingsTransferService['routing'] = {
+    root: profile, statePath, state: async () => state,
+    status: async () => ({ ...status, dataIssue: await fs.access(path.join(root, 'block-upgrade')).then(() => true, () => false) }),
+    applyAutomatically: async input => {
+      await fs.writeFile(path.join(root, 'routing-request.json'), JSON.stringify(input))
+      return { outcome: 'applied', message: '夹具已记录应用选择', status }
+    },
+  }
   const moved = { ...applications[1], id: 'moved-demo', path: 'C:\\MovedDemo\\firefox.exe' }
   const missingPrimary = () => fs.access(path.join(root, 'missing-primary')).then(() => true, () => false)
   const service = new SettingsTransferService(routing, async () => await missingPrimary() ? [...applications, moved] : applications, async file =>

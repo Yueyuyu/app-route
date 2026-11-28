@@ -12,7 +12,7 @@ export function SettingsScenariosPanel({ busy, setBusy, onPreview }: { busy: boo
   const { modal } = App.useApp()
   const [list, setList] = useState<ScenarioList>({ items: [], unreadable: 0 }), [error, setError] = useState('')
   const [draft, setDraft] = useState<ScenarioDraft>(), [name, setName] = useState(''), [keys, setKeys] = useState<string[]>([]), [modes, setModes] = useState<Record<string, RouteMode>>({})
-  async function refresh() { setList(await window.appRoute!.request<ScenarioList>('settings.scenarios')) }
+  async function refresh() { setList(await window.appRoute!.request('settings.scenarios')) }
   useEffect(() => { void refresh().catch(error => setError(settingsError(error, '操作失败'))) }, [])
   async function run(work: () => Promise<void>) {
     setBusy(true); setError('')
@@ -21,7 +21,7 @@ export function SettingsScenariosPanel({ busy, setBusy, onPreview }: { busy: boo
   }
   async function prepare() {
     await run(async () => {
-      const value = await window.appRoute!.request<ScenarioDraft>('settings.scenario-prepare')
+      const value = await window.appRoute!.request('settings.scenario-prepare')
       setDraft(value); setName(''); setKeys(value.rows.filter(row => row.mode !== 'rule' && !row.temporary && !row.blocked).slice(0, 100).map(row => row.key)); setModes({})
     })
   }
@@ -43,7 +43,7 @@ export function SettingsScenariosPanel({ busy, setBusy, onPreview }: { busy: boo
       { title: t('方案名称'), dataIndex: 'name' },
       { title: t('应用'), dataIndex: 'count', width: 80 },
       { title: t('保存时间'), dataIndex: 'createdAt', render: formatDateTime },
-      { title: t('操作'), width: 190, render: (_, item) => <Space><Button size="small" disabled={busy} onClick={() => void run(async () => { onPreview(await window.appRoute!.request<SettingsPreview>('settings.scenario-preview', { id: item.id, fingerprint: item.fingerprint })) })}>{t('预览应用')}</Button><Button aria-label={t('删除')} size="small" danger disabled={busy} onClick={() => remove(item)}>{t('删除')}</Button></Space> },
+      { title: t('操作'), width: 190, render: (_, item) => <Space><Button size="small" disabled={busy} onClick={() => void run(async () => { onPreview(await window.appRoute!.request('settings.scenario-preview', { id: item.id, fingerprint: item.fingerprint })) })}>{t('预览应用')}</Button><Button aria-label={t('删除')} size="small" danger disabled={busy} onClick={() => remove(item)}>{t('删除')}</Button></Space> },
     ]} />
     <Modal className="scenario-editor" width={800} style={{ top: 40 }} styles={{ body: { maxHeight: 'calc(100dvh - 220px)', overflowY: 'auto' } }} open={Boolean(draft)} title={t('新建方案')} keyboard={!busy} maskClosable={!busy} closable={!busy} onCancel={() => { if (!busy) setDraft(undefined) }}
       okText={t('保存方案')} cancelText={t('取消')} confirmLoading={busy} okButtonProps={{ disabled: busy || !name.trim() || !keys.length || keys.length > 100 }} onOk={() => void save()}>
