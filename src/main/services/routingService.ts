@@ -1,6 +1,6 @@
 import { assertExceptionPaths, bindDomainExceptions, canonicalRulePayload, domainRuntimePayload, matchingDomainException } from '../../core/domainExceptions.ts'
 import type { DomainException, DomainExceptionRequest } from '../../shared/domainExceptions.ts'
-import { appRouteDataDirectory, clashPartyDataDirectory, recoveryEntryName } from '../platform/paths.ts'
+import { appRouteDataDirectory, recoveryEntryName } from '../platform/paths.ts'
 import { processBasename, macApplicationBundle } from '../../shared/applicationIdentity.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -10,7 +10,8 @@ import type { ApplyRequest, AutomaticApplyResult, DiagnosticCheck, IntegrationSt
 import type { Application } from '../../shared/application.ts'
 import { addManagedRules, assertNoProcessOverlap, assertNoSystemHostRouting, configuredProxySelections, isProxyOnly, managedApplications, managedProcessMatches, markerKey, ownerId, overrideScript, removeManagedRules, ruleStrings, scriptHeader } from '../../core/managedRouting.ts'
 import { ClashPartyConfiguration, findInstalledCore, validateWithCore } from '../adapters/clashPartyConfiguration.ts'
-import { discoverPipe, MihomoRuntime } from '../adapters/mihomoRuntime.ts'
+import { FlClashConfiguration, validateFlClashCandidate } from '../adapters/flClashConfiguration.ts'
+import type { MihomoRuntime } from '../adapters/mihomoRuntime.ts'
 import { configRuleSignature, runtimeRuleSignature } from '../adapters/runtimeRules.ts'
 import { atomicWrite, digest, readOptional, withLock, writeIfUnchanged } from '../storage/localState.ts'
 import { installRecoveryKit, startGuardian } from '../recovery/recoveryKit.ts'
@@ -27,6 +28,7 @@ import type { RoutingOperationSource } from '../../shared/routingHistory.ts'
 import { historyStateSignature } from '../../core/routingHistory.ts'
 import type { TemporaryRoute } from '../../shared/temporaryRouting.ts'
 import { startTemporaryGuardian } from '../recovery/temporaryGuardian.ts'
+import type { DetectedProxyClient } from '../../shared/proxyClient.ts'
 
 export interface RoutingState {
   version?: 1
@@ -41,6 +43,7 @@ export interface RoutingState {
 }
 export interface Transaction {
   id: string
+  adapterKind?: 'clash-party' | 'flclash'
   phase: 'prepared' | 'pending' | 'confirmed' | 'rolled-back' | 'recovery-required'
   deadline: number
   previous: RoutingState
@@ -55,6 +58,8 @@ export interface Transaction {
 export interface ServiceOptions {
   root?: string
   partyRoot?: string
+  flClashRoot?: string
+  adapterKind?: 'clash-party' | 'flclash'
   kitBundle?: string
   runtime?: () => Promise<MihomoRuntime>
   validate?: (text: string, workDir: string) => Promise<void>
@@ -64,7 +69,11 @@ export interface ServiceOptions {
   resolveFamily?: (app: Application, previousPaths?: string[]) => Promise<Application>
   probe?: (runtime: MihomoRuntime, target: string, url: string) => Promise<boolean>
   temporaryGuardian?: () => Promise<void>
+  discoverClients?: () => Promise<{ clients: DetectedProxyClient[]; activeClient?: DetectedProxyClient }>
 }
+type ActiveAdapter =
+  | { kind: 'clash-party'; name: 'Clash Party'; config: ClashPartyConfiguration; runtime: MihomoRuntime }
+  | { kind: 'flclash'; name: 'FlClash'; config: FlClashConfiguration; runtime: MihomoRuntime }
 interface RoutingMutationContext {
   exceptions?: Map<string, DomainException[]>
   temporary?: { applicationId: string; value: TemporaryRoute }
@@ -75,17 +84,29 @@ export class RoutingService {
   readonly timings = new OperationTimings()
   readonly root: string
   readonly party: ClashPartyConfiguration
+  readonly flclash: FlClashConfiguration
   readonly statePath: string
   readonly recoveryPath: string
   readonly options: ServiceOptions
   constructor(options: ServiceOptions = {}) {
     this.options = options
     this.root = options.root ?? appRouteDataDirectory()
-    this.party = new ClashPartyConfiguration(options.partyRoot ?? clashPartyDataDirectory())
+    // 旧事务仅供显式注入的隔离验收；未提供的适配器不能回退到真实用户目录。
+    this.party = new ClashPartyConfiguration(options.partyRoot ?? path.join(this.root, 'inactive-clash-party'))
+    this.flclash = new FlClashConfiguration(options.flClashRoot ?? path.join(this.root, 'inactive-flclash'))
     this.statePath = path.join(this.root, 'state.json')
     this.recoveryPath = path.join(this.root, 'recovery', recoveryEntryName())
   }
-  runtime() { return this.options.runtime ? this.options.runtime() : discoverPipe().then(pipe => new MihomoRuntime(pipe)) }
+  async resolveAdapter(): Promise<ActiveAdapter> {
+    if (this.options.runtime) {
+      const kind = this.options.adapterKind ?? 'clash-party'
+      return kind === 'flclash'
+        ? { kind: 'flclash', name: 'FlClash', config: this.flclash, runtime: await this.options.runtime() }
+        : { kind: 'clash-party', name: 'Clash Party', config: this.party, runtime: await this.options.runtime() }
+    }
+    throw new Error('旧版内核写入已停用。')
+  }
+  async runtime() { return (await this.resolveAdapter()).runtime }
   async state(): Promise<RoutingState> {
     const text = await readOptional(this.statePath)
     if (!text) return { revision: 'initial', managed: [] }
@@ -98,8 +119,12 @@ export class RoutingService {
   }
   async transaction(id: string): Promise<Transaction> { return JSON.parse(await fs.readFile(this.transactionPath(id), 'utf8')) }
   async saveTransaction(tx: Transaction) { await atomicWrite(this.transactionPath(tx.id), JSON.stringify(tx, null, 2)) }
-  async validate(text: string, workDir: string) {
+  async validate(text: string, workDir: string, adapterKind: 'clash-party' | 'flclash' = 'clash-party') {
     if (this.options.validate) return this.options.validate(text, workDir)
+    if (adapterKind === 'flclash') {
+      validateFlClashCandidate(text)
+      return
+    }
     const file = path.join(this.root, 'candidate.yaml')
     await atomicWrite(file, text)
     try { await validateWithCore(await findInstalledCore(), file, workDir) }
@@ -130,18 +155,20 @@ export class RoutingService {
   async status(): Promise<IntegrationStatus> {
     let dataIssue = false
     const state = await this.state().catch(() => { dataIssue = true; return { revision: 'damaged', managed: [] } as RoutingState })
-    const base: IntegrationStatus = { dataIssue, timings: this.timings.snapshot(), missingTargetAction: state.missingTargetAction ?? 'original', connected: false, revision: state.revision, proxyGroup: state.proxyGroup, proxyStrategy: state.proxyStrategy, choices: [], managed: state.managed, rulesLoaded: false, evidence: [], recoveryReady: await fs.access(this.recoveryPath).then(() => true, () => false), recoveryPath: this.recoveryPath, lastRecovery: state.lastRecovery }
+    const discovered = await this.options.discoverClients?.().catch(() => undefined)
+    const base: IntegrationStatus = { dataIssue, timings: this.timings.snapshot(), missingTargetAction: state.missingTargetAction ?? 'original', connected: false, revision: state.revision, proxyGroup: state.proxyGroup, proxyStrategy: state.proxyStrategy, choices: [], managed: state.managed, rulesLoaded: false, evidence: [], recoveryReady: await fs.access(this.recoveryPath).then(() => true, () => false), recoveryPath: this.recoveryPath, lastRecovery: state.lastRecovery, ...(discovered ? { clients: discovered.clients, activeClient: discovered.activeClient } : {}) }
     if (state.pendingId) {
       const tx = await this.transaction(state.pendingId).catch(() => undefined)
       base.pending = { id: state.pendingId, deadline: tx?.deadline ?? 0, recoveryRequired: !tx || tx.phase === 'recovery-required' }
     }
     try {
-      const runtime = await this.runtime()
+      const adapter = await this.resolveAdapter()
+      const { runtime } = adapter
       const [version, config, proxies, connections, rulesLoaded] = await Promise.all([runtime.version(), runtime.config(), runtime.proxies(), runtime.connections(), this.matches(runtime, state.managed, state.proxyStrategy)])
-      const snapshot = await this.party.snapshot()
+      const snapshot = await adapter.config.snapshot()
       const marker = snapshot.config[markerKey]
       const untrackedRuleCount = await this.countUntrackedRules(runtime, state, snapshot.config)
-      const persistenceObserved = state.managed.length > 0 && marker?.owner === ownerId && JSON.stringify(marker.rules) === JSON.stringify(ruleStrings(effectiveApplications(state.managed, Object.keys(proxies.proxies))))
+      const persistenceObserved = adapter.kind === 'clash-party' && state.managed.length > 0 && marker?.owner === ownerId && JSON.stringify(marker.rules) === JSON.stringify(ruleStrings(effectiveApplications(state.managed, Object.keys(proxies.proxies))))
       const declared = new Set([...(snapshot.config.proxies ?? []), ...(snapshot.config['proxy-groups'] ?? [])].map(p => p.name))
       if (state.proxyStrategy && state.proxyStrategy.mode !== 'existing') declared.add(strategyOwnership.name)
       const strategyNodes = (snapshot.config.proxies ?? []).filter((p: any) => typeof p.name === 'string' && !/[,\r\n\x00-\x1f]/.test(p.name) && !proxies.proxies[p.name]?.all && resolveProxyOutlet(p.name, proxies.proxies).kind === 'proxy')
@@ -187,7 +214,7 @@ export class RoutingService {
         // 只有唯一组时才推荐；多个独立选择不能猜成同一个“当前代理”。已保存组失效时也不静默换组。
         suggestedTarget: state.proxyGroup ?? (groupChoices.length === 1 ? groupChoices[0].name : undefined),
         persistenceObserved,
-        warning: dataIssue ? '本地管理记录需要核对。' : config.mode !== 'rule' ? '当前内核不是规则模式，应用规则不会按预期执行。' : untrackedRuleCount ? `检测到 ${untrackedRuleCount} 条历史 AppRoute 规则仍在运行，但本机管理记录为空。当前分流无法从列表确认；请核对记录，或使用恢复网络停用历史规则后重新设置。` : changedTarget ? '代理组已失效，请重新选择代理组；失效时的处理方式可在代理策略中查看。' : !rulesLoaded ? '规则与运行内核不一致，请检查覆写启用状态或恢复后重新应用。' : state.managed.length && !persistenceObserved ? '当前规则已加载，持久化尚未验证。首次登记后请正常退出并重新打开 Clash Party，再检查规则是否仍已加载。' : config.tun?.enable ? undefined : '当前使用系统代理；不遵循系统代理的软件可能不会进入 Clash，需以实际连接检查为准。' }
+        warning: dataIssue ? '本地管理记录需要核对。' : config.mode !== 'rule' ? '当前内核不是规则模式，应用规则不会按预期执行。' : untrackedRuleCount ? `检测到 ${untrackedRuleCount} 条历史 AppRoute 规则仍在运行，但本机管理记录为空。当前分流无法从列表确认；请核对记录，或使用恢复网络停用历史规则后重新设置。` : changedTarget ? '代理组已失效，请重新选择代理组；失效时的处理方式可在代理策略中查看。' : !rulesLoaded ? (adapter.kind === 'flclash' ? '已连接 FlClash，现有分流规则尚未加载到当前内核，切换任意应用或重新应用即可同步。' : '规则与运行内核不一致，请检查覆写启用状态或恢复后重新应用。') : state.managed.length && !persistenceObserved ? (adapter.kind === 'flclash' ? '当前规则已在 FlClash 内核生效；FlClash 重启或刷新订阅后需重新同步。' : '当前规则已加载，持久化尚未验证。首次登记后请正常退出并重新打开 Clash Party，再检查规则是否仍已加载。') : config.tun?.enable ? undefined : '当前使用系统代理；不遵循系统代理的软件可能不会进入 Clash，需以实际连接检查为准。' }
     } catch (e) { return { ...base, warning: (e as Error).message } }
   }
   async countUntrackedRules(runtime: MihomoRuntime, state: RoutingState, config: Record<string, any>): Promise<number> {
@@ -200,11 +227,12 @@ export class RoutingService {
   async diagnose(): Promise<DiagnosticCheck[]> {
     const checks: DiagnosticCheck[] = []
     try {
-      const runtime = await this.runtime()
+      const adapter = await this.resolveAdapter()
+      const { runtime } = adapter
       const cfg = await runtime.config()
-      checks.push({ name: 'Clash Party 控制连接', ok: true, detail: `已连接，当前模式 ${cfg.mode}` })
+      checks.push({ name: `${adapter.name} 控制连接`, ok: true, detail: `已连接，当前模式 ${cfg.mode}` })
       const state = await this.state()
-      const untracked = await this.countUntrackedRules(runtime, state, (await this.party.snapshot()).config)
+      const untracked = await this.countUntrackedRules(runtime, state, (await adapter.config.snapshot()).config)
       checks.push({ name: '应用规则与代理策略加载', ok: !untracked && cfg.mode === 'rule' && await this.matches(runtime, state.managed, state.proxyStrategy), detail: untracked ? `${untracked} 条历史规则仍在内核运行，但缺少对应管理记录` : '核对专属规则和已保存的代理策略' })
       const probes = await Promise.allSettled([
         runtime.delay('DIRECT', 'https://www.baidu.com/'),
@@ -278,6 +306,108 @@ export class RoutingService {
       return { outcome, message: `${error instanceof Error ? error.message : '操作失败。'}${restored ? '已自动恢复上一次设置。' : outcome === 'unchanged' ? '原设置保留。' : '请检查恢复状态。'}`, status }
     }
   }
+  /** 将本地已保存的全部应用规则与代理策略安全同步到当前连接的内核（如切换至 FlClash 后一键同步）。 */
+  async syncSavedRules(request: { revision?: string } = {}): Promise<AutomaticApplyResult> {
+    const previous = await this.state()
+    let transactionId: string | undefined
+    try {
+      if (previous.pendingId || (request.revision && request.revision !== previous.revision)) {
+        throw new Error('状态已变化或仍有恢复检查，请稍后重试。')
+      }
+      if (!previous.managed.length) throw new Error('当前没有需要同步的已保存规则。')
+      const adapter = await this.resolveAdapter()
+      const { runtime } = adapter
+      const baseline = await runtime.proxies()
+      const effective = effectiveApplications(previous.managed, Object.keys(baseline.proxies))
+      const customStrategy = previous.proxyStrategy && previous.proxyStrategy.mode !== 'existing' ? previous.proxyStrategy : undefined
+      const proxyTargets = [...new Set([
+        ...effective.filter(app => app.mode === 'proxy' && app.target && app.target !== 'REJECT').map(app => app.target!),
+        ...effective.flatMap(app => (app.domainExceptions ?? []).filter(item => item.mode === 'proxy' && item.target && item.target !== 'REJECT').map(item => item.target!)),
+      ])].filter(target => !customStrategy || target !== strategyOwnership.name)
+      const probes = [{ target: 'DIRECT', url: 'https://www.baidu.com/' }, { target: 'GLOBAL', url: 'https://www.gstatic.com/generate_204' }, ...proxyTargets.map(target => ({ target, url: strategyTestUrl }))]
+      const probe = (p: typeof probes[number]) => this.options.probe ? this.options.probe(runtime, p.target, p.url) : runtime.delay(p.target, p.url).then(() => true, () => false)
+      const before = await this.timings.measure('网络基线', () => Promise.all(probes.map(probe)))
+      const candidateAvailable = customStrategy ? (await Promise.all(customStrategy.nodes.map(target => probe({ target, url: strategyTestUrl })))).some(Boolean) : false
+      if (!before.some(Boolean) && !candidateAvailable) throw new Error('网络基线检查未通过，暂未修改设置。')
+      if (customStrategy && !candidateAvailable) throw new Error('候选节点探测均未通过，原策略保留。')
+      const needsDirect = effective.some(app => app.mode === 'direct' || app.domainExceptions?.some(item => item.mode === 'direct'))
+      if (needsDirect && !before[0]) throw new Error('当前直连出口不可用，暂未修改设置。')
+      if (proxyTargets.length && before.slice(2).some(ok => !ok)) throw new Error('所选代理出口不可用，请更换出口。')
+
+      await withLock(this.root, async () => {
+        const current = await this.state()
+        if (current.pendingId || current.revision !== previous.revision) throw new Error('页面状态已过期，请刷新后重试。')
+        const [cfg, proxies, snapshot] = await Promise.all([runtime.config(), runtime.proxies(), adapter.config.snapshot()])
+        const rulesBefore = runtimeRuleSignature((await runtime.rules()).rules)
+        const expectedBefore = configRuleSignature(addManagedRules(snapshot.config, current.managed, current.proxyStrategy).rules ?? [])
+        const baselineRules = configRuleSignature(snapshot.config.rules ?? [])
+        const rulesConsistent = rulesBefore === expectedBefore || (adapter.kind === 'flclash' && rulesBefore === baselineRules)
+        if (!rulesConsistent) throw new Error(`磁盘与运行中的规则不一致，已停止修改。请先在 ${adapter.name} 重新加载配置，再重试。`)
+        const expectedGroups = addManagedRules(snapshot.config, current.managed, current.proxyStrategy)['proxy-groups'] ?? []
+        const types: Record<string, string> = { select: 'Selector', fallback: 'Fallback', 'url-test': 'URLTest', 'load-balance': 'LoadBalance' }
+        for (const group of expectedGroups) {
+          if (!types[group.type] || group.use?.length || group['include-all'] || group['include-all-proxies'] || group['include-all-providers'] || !Array.isArray(group.proxies)) continue
+          const actual = proxies.proxies[group.name]
+          if (adapter.kind === 'flclash' && group.name === strategyOwnership.name && !actual) continue
+          if (actual?.type !== types[group.type] || JSON.stringify(actual.all) !== JSON.stringify(group.proxies)) throw new Error(`磁盘与运行中的代理组不一致，已停止修改。请先在 ${adapter.name} 重新加载配置。`)
+        }
+        const groupSignature = (entries: typeof proxies.proxies) => JSON.stringify(Object.values(entries).filter(entry => entry.all).map(entry => [entry.name, entry.type, entry.all]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
+        const runtimeBefore = digest(JSON.stringify({ cfg, rules: rulesBefore, groups: groupSignature(proxies.proxies) }))
+        if (cfg.mode !== 'rule' || cfg['find-process-mode'] === 'off') throw new Error(`需要 ${adapter.name} 的规则模式及进程识别；AppRoute 不会自动切换全局网络设置。`)
+        if (snapshot.config.mode !== cfg.mode || snapshot.config['mixed-port'] !== cfg['mixed-port']) throw new Error(`磁盘配置与内核模式或代理端口不同，请先在 ${adapter.name} 重新加载配置。`)
+        const candidate = YAML.stringify(addManagedRules(snapshot.config, current.managed, current.proxyStrategy))
+        const preparation = await Promise.allSettled([this.timings.measure('配置校验', () => this.validate(candidate, snapshot.workDir, adapter.kind)), this.timings.measure('恢复工具', () => this.ensureRecovery())])
+        for (const result of preparation) if (result.status === 'rejected') throw result.reason
+        await adapter.config.assertSnapshot(snapshot)
+        if (digest(JSON.stringify({ cfg: await runtime.config(), rules: runtimeRuleSignature((await runtime.rules()).rules), groups: groupSignature((await runtime.proxies()).proxies) })) !== runtimeBefore) throw new Error('内核运行配置发生变化，已取消本次应用。')
+        const id = randomUUID()
+        const appliedAt = new Date().toISOString()
+        const syncedManaged = current.managed.map(app => ({ ...app, appliedAt }))
+        const tx: Transaction = { id, adapterKind: adapter.kind, phase: 'prepared', deadline: Date.now() + (this.options.trialMs ?? 120000), previous: current, beforeScript: snapshot.script, nextScript: overrideScript(syncedManaged, current.proxyStrategy),
+          createdAt: appliedAt, source: 'application', proposed: { ...current, revision: id, managed: syncedManaged, appliedAt } }
+        await atomicWrite(path.join(this.root, 'transactions', `${id}.baseline.yaml`), snapshot.workText)
+        await atomicWrite(path.join(this.root, 'transactions', `${id}.registry.yaml`), snapshot.registry ?? 'items: []\n')
+        await this.saveTransaction(tx)
+        await this.save({ ...current, revision: id, pendingId: id })
+        transactionId = id
+        try {
+          if (this.options.guardian) await this.options.guardian(id); else await startGuardian(this.root, id)
+          await adapter.config.assertSnapshot(snapshot)
+          await this.timings.measure('规则写入', async () => { await writeIfUnchanged(adapter.config.scriptPath, snapshot.script, tx.nextScript); await adapter.config.register(snapshot) })
+          await this.timings.measure('内核重载', () => runtime.reload(candidate))
+          if (!await this.matches(runtime, syncedManaged, current.proxyStrategy)) throw new Error('内核未加载预期规则或代理策略。')
+          if (runtimeRuleSignature((await runtime.rules()).rules) !== configRuleSignature(addManagedRules(snapshot.config, syncedManaged, current.proxyStrategy).rules ?? [])) throw new Error('原有规则未完整保留，正在恢复。')
+          tx.phase = 'pending'; await this.saveTransaction(tx)
+          await this.save({ ...current, revision: id, managed: syncedManaged, appliedAt, pendingId: id })
+        } catch (e) {
+          try { await this.rollbackInternal(tx) } catch { throw new Error('应用失败且内核恢复未确认，请立即运行独立恢复工具。') }
+          transactionId = undefined
+          throw e
+        }
+      })
+
+      if (!transactionId) throw new Error('未取得恢复事务，不能确认应用。')
+      if (customStrategy) {
+        await runtime.checkGroup(strategyOwnership.name)
+        if (!await probe({ target: strategyOwnership.name, url: strategyTestUrl })) throw new Error('新代理策略的出口检查未通过。')
+      }
+      const after = await this.timings.measure('网络复查', () => Promise.all(probes.map(probe)))
+      if (before.some((ok, i) => ok && !after[i])) throw new Error('应用后网络检查未通过。')
+      const originalSelections = (entries: typeof baseline.proxies) => configuredProxySelections(Object.fromEntries(Object.entries(entries).filter(([name]) => name !== strategyOwnership.name)))
+      if (originalSelections(baseline.proxies) !== originalSelections((await runtime.proxies()).proxies)) throw new Error('原有代理出口选择发生变化。')
+      const status = await this.confirm(transactionId)
+      return { outcome: 'applied', message: `已将 ${previous.managed.length} 个应用的分流规则同步到 ${adapter.name}。`, status }
+    } catch (error) {
+      if (transactionId) {
+        try { await this.rollback(transactionId) } catch { return { outcome: 'recovery-required', message: '自动恢复尚未确认，请使用“恢复网络”或桌面离线恢复入口。', status: await this.status() } }
+      }
+      const state = await this.state()
+      const status = await this.status()
+      const unchanged = JSON.stringify(state.managed) === JSON.stringify(previous.managed) && !state.pendingId
+      const outcome = unchanged ? 'unchanged' : 'recovery-required'
+      return { outcome, message: `${error instanceof Error ? error.message : '操作失败。'}${outcome === 'unchanged' ? '原设置保留。' : '请检查恢复状态。'}`, status }
+    }
+  }
   async setDomainExceptions(request: DomainExceptionRequest) {
     const state = await this.state(), app = state.managed.find(item => item.id === request?.applicationId)
     if (!app || !app.processPaths?.length) throw new Error('域名例外需要已管理的精确程序路径。')
@@ -326,23 +456,27 @@ export class RoutingService {
       const managed = [...previous.managed.filter(app => !selectedIds.has(app.id)), ...selected]
       if (request.missingTargetAction !== undefined && managed.some(app => app.mode === 'proxy' && (app.missingTargetAction ?? 'original') !== missingTargetAction)) throw new Error('代理失效策略必须同时更新全部代理应用。')
       assertNoProcessOverlap(managed)
-      const runtime = await this.runtime()
-      const [cfg, proxies, snapshot] = await Promise.all([runtime.config(), runtime.proxies(), this.party.snapshot()])
+      const adapter = await this.resolveAdapter()
+      const { runtime } = adapter
+      const [cfg, proxies, snapshot] = await Promise.all([runtime.config(), runtime.proxies(), adapter.config.snapshot()])
       const rulesBefore = runtimeRuleSignature((await runtime.rules()).rules)
       const expectedBefore = configRuleSignature(addManagedRules(snapshot.config, previous.managed, previous.proxyStrategy).rules ?? [])
-      if (rulesBefore !== expectedBefore) throw new Error('磁盘与运行中的规则不一致，已停止修改。请先在 Clash Party 重新加载配置，再重试。')
+      const baselineRules = configRuleSignature(snapshot.config.rules ?? [])
+      const rulesConsistent = rulesBefore === expectedBefore || (adapter.kind === 'flclash' && rulesBefore === baselineRules)
+      if (!rulesConsistent) throw new Error(`磁盘与运行中的规则不一致，已停止修改。请先在 ${adapter.name} 重新加载配置，再重试。`)
       // 新增策略会重载组定义：核对静态组，并阻止校验期间的外部改组被候选配置覆盖。
       const expectedGroups = addManagedRules(snapshot.config, previous.managed, previous.proxyStrategy)['proxy-groups'] ?? []
       const types: Record<string, string> = { select: 'Selector', fallback: 'Fallback', 'url-test': 'URLTest', 'load-balance': 'LoadBalance' }
       for (const group of expectedGroups) {
         if (!types[group.type] || group.use?.length || group['include-all'] || group['include-all-proxies'] || group['include-all-providers'] || !Array.isArray(group.proxies)) continue
         const actual = proxies.proxies[group.name]
-        if (actual?.type !== types[group.type] || JSON.stringify(actual.all) !== JSON.stringify(group.proxies)) throw new Error('磁盘与运行中的代理组不一致，已停止修改。请先在 Clash Party 重新加载配置。')
+        if (adapter.kind === 'flclash' && group.name === strategyOwnership.name && !actual) continue
+        if (actual?.type !== types[group.type] || JSON.stringify(actual.all) !== JSON.stringify(group.proxies)) throw new Error(`磁盘与运行中的代理组不一致，已停止修改。请先在 ${adapter.name} 重新加载配置。`)
       }
       const groupSignature = (entries: typeof proxies.proxies) => JSON.stringify(Object.values(entries).filter(entry => entry.all).map(entry => [entry.name, entry.type, entry.all]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))))
       const runtimeBefore = digest(JSON.stringify({ cfg, rules: rulesBefore, groups: groupSignature(proxies.proxies) }))
-      if (cfg.mode !== 'rule' || cfg['find-process-mode'] === 'off') throw new Error('需要 Clash Party 的规则模式及进程识别；AppRoute 不会自动切换全局网络设置。')
-      if (snapshot.config.mode !== cfg.mode || snapshot.config['mixed-port'] !== cfg['mixed-port']) throw new Error('磁盘配置与内核模式或代理端口不同，请先在 Clash Party 重新加载配置。')
+      if (cfg.mode !== 'rule' || cfg['find-process-mode'] === 'off') throw new Error(`需要 ${adapter.name} 的规则模式及进程识别；AppRoute 不会自动切换全局网络设置。`)
+      if (snapshot.config.mode !== cfg.mode || snapshot.config['mixed-port'] !== cfg['mixed-port']) throw new Error(`磁盘配置与内核模式或代理端口不同，请先在 ${adapter.name} 重新加载配置。`)
       const declared = new Set([...(snapshot.config.proxies ?? []), ...(snapshot.config['proxy-groups'] ?? [])].map(p => p.name))
       const custom = strategy && strategy.mode !== 'existing' ? strategy : undefined
       if (custom) {
@@ -357,12 +491,12 @@ export class RoutingService {
       for (const app of managed) for (const item of app.domainExceptions ?? []) if (item.mode === 'proxy' && (!declared.has(item.target!) || !validGroup(item.target!))) throw new Error('请先选择有效的代理组。')
       const candidate = YAML.stringify(addManagedRules(snapshot.config, managed, strategy))
       // 校验配置与准备离线恢复互不依赖，但必须等两者结束才能写配置或释放锁。
-      const preparation = await Promise.allSettled([this.timings.measure('配置校验', () => this.validate(candidate, snapshot.workDir)), this.timings.measure('恢复工具', () => this.ensureRecovery())])
+      const preparation = await Promise.allSettled([this.timings.measure('配置校验', () => this.validate(candidate, snapshot.workDir, adapter.kind)), this.timings.measure('恢复工具', () => this.ensureRecovery())])
       for (const result of preparation) if (result.status === 'rejected') throw result.reason
-      await this.party.assertSnapshot(snapshot)
+      await adapter.config.assertSnapshot(snapshot)
       if (digest(JSON.stringify({ cfg: await runtime.config(), rules: runtimeRuleSignature((await runtime.rules()).rules), groups: groupSignature((await runtime.proxies()).proxies) })) !== runtimeBefore) throw new Error('内核运行配置发生变化，已取消本次应用。')
       const id = randomUUID()
-      const tx: Transaction = { id, phase: 'prepared', deadline: Date.now() + (this.options.trialMs ?? 120000), previous, beforeScript: snapshot.script, nextScript: overrideScript(managed, strategy),
+      const tx: Transaction = { id, adapterKind: adapter.kind, phase: 'prepared', deadline: Date.now() + (this.options.trialMs ?? 120000), previous, beforeScript: snapshot.script, nextScript: overrideScript(managed, strategy),
         createdAt: new Date().toISOString(), source, proposed: { revision: id, managed, proxyGroup: request.proxyGroup ?? previous.proxyGroup, proxyStrategy: strategy, missingTargetAction } }
       await atomicWrite(path.join(this.root, 'transactions', `${id}.baseline.yaml`), snapshot.workText)
       await atomicWrite(path.join(this.root, 'transactions', `${id}.registry.yaml`), snapshot.registry ?? 'items: []\n')
@@ -371,8 +505,8 @@ export class RoutingService {
       try {
         if (this.options.guardian) await this.options.guardian(id); else await startGuardian(this.root, id)
         if (selected.some(app => app.temporary)) await (this.options.temporaryGuardian ?? (() => startTemporaryGuardian(this.root, id)))()
-        await this.party.assertSnapshot(snapshot)
-        await this.timings.measure('规则写入', async () => { await writeIfUnchanged(this.party.scriptPath, snapshot.script, tx.nextScript); await this.party.register(snapshot) })
+        await adapter.config.assertSnapshot(snapshot)
+        await this.timings.measure('规则写入', async () => { await writeIfUnchanged(adapter.config.scriptPath, snapshot.script, tx.nextScript); await adapter.config.register(snapshot) })
         await this.timings.measure('内核重载', () => runtime.reload(candidate))
         if (!await this.matches(runtime, managed, strategy)) throw new Error('内核未加载预期规则或代理策略。')
         if (runtimeRuleSignature((await runtime.rules()).rules) !== configRuleSignature(addManagedRules(snapshot.config, managed, strategy).rules ?? [])) throw new Error('原有规则未完整保留，正在恢复。')
@@ -401,12 +535,14 @@ export class RoutingService {
     return this.status()
   }
   async rollbackInternal(tx: Transaction) {
-    const script = await readOptional(this.party.scriptPath)
+    if (!this.options.runtime) throw new Error('旧版内核写入已停用。')
+    const configOwner = tx.adapterKind === 'flclash' ? this.flclash : this.party
+    const script = await readOptional(configOwner.scriptPath)
     if (script !== tx.nextScript && script !== tx.beforeScript && script !== (tx.beforeScript ?? overrideScript([]))) throw new Error('覆写脚本出现外部修改，已停止覆盖。')
-    await writeIfUnchanged(this.party.scriptPath, script, tx.beforeScript ?? overrideScript([]))
+    await writeIfUnchanged(configOwner.scriptPath, script, tx.beforeScript ?? overrideScript([]))
     // 按当前订阅重新组合旧的应用策略，避免将过期完整快照覆盖到新订阅。
     try {
-      const snapshot = await this.party.snapshot()
+      const snapshot = await configOwner.snapshot()
       const candidate = YAML.stringify(addManagedRules(snapshot.config, tx.previous.managed, tx.previous.proxyStrategy))
       const runtime = await this.runtime()
       await runtime.reload(candidate)
@@ -415,7 +551,7 @@ export class RoutingService {
       await this.save({ ...tx.previous, revision: randomUUID(), pendingId: undefined, lastRecovery: new Date().toISOString() })
     } catch {
       tx.phase = 'recovery-required'; await this.saveTransaction(tx)
-      await this.save({ ...tx.previous, revision: randomUUID(), pendingId: tx.id, lastRecovery: '持久化规则已恢复；内核未确认，请运行离线恢复或在 Clash Party 重新加载。' })
+      await this.save({ ...tx.previous, revision: randomUUID(), pendingId: tx.id, lastRecovery: '持久化规则已恢复；内核未确认，请运行离线恢复或在代理客户端重新加载。' })
       throw new Error('持久化规则已恢复，但无法确认内核；请运行离线恢复工具。')
     }
   }
@@ -429,6 +565,7 @@ export class RoutingService {
   }
   /** 启动、定时检查及唤醒后只处理未完成事务，绝不重放已保存的正常配置。 */
   async reconcileInterrupted() {
+    if (!this.options.runtime) return
     return withLock(this.root, async () => {
       const state = await this.state()
       if (!state.pendingId) return
@@ -447,10 +584,14 @@ export class RoutingService {
     })
   }
   async recoverAll() {
+    if (!this.options.runtime) throw new Error('旧版内核写入已停用。')
     return withLock(this.root, async () => {
-      const script = await readOptional(this.party.scriptPath)
-      if (script && !script.startsWith(scriptHeader)) throw new Error('覆写文件不是 AppRoute 所有，未覆盖。')
-      await writeIfUnchanged(this.party.scriptPath, script, overrideScript([]))
+      for (const owner of [this.options.adapterKind === 'flclash' ? this.flclash : this.party]) {
+        const script = await readOptional(owner.scriptPath)
+        if (script === null) continue
+        if (!script.startsWith(scriptHeader)) throw new Error('覆写文件不是 AppRoute 所有，未覆盖。')
+        await writeIfUnchanged(owner.scriptPath, script, overrideScript([]))
+      }
       const previous = await this.state().catch(() => ({ revision: 'damaged', managed: [] } as RoutingState))
       if (previous.pendingId) {
         try { const tx = await this.transaction(previous.pendingId); tx.phase = 'rolled-back'; await this.saveTransaction(tx) }
@@ -458,15 +599,15 @@ export class RoutingService {
       }
       await this.save({ revision: randomUUID(), managed: [], proxyGroup: previous.proxyStrategy?.mode === 'existing' || !previous.proxyStrategy ? previous.proxyGroup : undefined, lastRecovery: new Date().toISOString() })
       try {
-        const snapshot = await this.party.snapshot()
-        const runtime = await this.runtime()
-        await runtime.reload(YAML.stringify(removeManagedRules(snapshot.config)))
-        const rules = await runtime.rules()
+        const adapter = await this.resolveAdapter()
+        const snapshot = await adapter.config.snapshot()
+        await adapter.runtime.reload(YAML.stringify(removeManagedRules(snapshot.config)))
+        const rules = await adapter.runtime.rules()
         const expected = configRuleSignature(removeManagedRules(snapshot.config).rules ?? [])
         if (runtimeRuleSignature(rules.rules) !== expected) throw new Error('原有规则未完整恢复')
-        return { restored: true, message: '已停用 AppRoute 专属规则，并重新加载当前 Clash Party 原有配置。请自检或打开网页确认网络。' }
+        return { restored: true, message: `已停用 AppRoute 专属规则，并重新加载当前 ${adapter.name} 原有配置。请自检或打开网页确认网络。` }
       } catch {
-        return { restored: false, message: 'AppRoute 持久化规则已停用，但内核恢复未确认。请在 Clash Party 重新加载配置或启动内核；原有订阅、系统代理和 TUN 设置未被清空。' }
+        return { restored: false, message: 'AppRoute 持久化规则已停用，但内核恢复未确认。请在代理客户端重新加载配置或启动内核；原有订阅、系统代理和 TUN 设置未被清空。' }
       }
     })
   }

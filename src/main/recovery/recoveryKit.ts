@@ -29,7 +29,7 @@ export async function installRecoveryKit(root: string, source: string, shortcutI
   const entry = path.join(folder, recoveryEntryName())
   await atomicWrite(entry, command)
   if (process.platform === 'darwin') await fs.chmod(entry, 0o700)
-  await atomicWrite(path.join(folder, 'README.txt'), `AppRoute 离线恢复\n双击 ${recoveryEntryName()}：停用 AppRoute 自己的分流规则，重新加载当前 Clash Party 配置。\n不需要网络、ChatGPT、项目目录或 npm。\n请保留此目录。恢复不会关闭系统代理或重置网卡。\n`)
+  await atomicWrite(path.join(folder, 'README.txt'), `AppRoute 离线恢复\n双击 ${recoveryEntryName()}：关闭 AppRoute 本机入口。已接入的应用请将代理切回原设置。\n不需要网络、ChatGPT、项目目录或 npm。\n请保留此目录。恢复不会关闭系统代理或重置网卡。\n`)
   const shortcut = await shortcutInstaller(folder)
   const files = [source, process.execPath, target, node, entry, path.join(folder, 'README.txt'), ...(shortcut ? [shortcut] : [])]
   const stamp = await fileStamp(files)
@@ -39,6 +39,8 @@ export async function installRecoveryKit(root: string, source: string, shortcutI
 }
 
 async function createDesktopShortcut(folder: string): Promise<string | undefined> {
+  // 覆盖数据目录用于打包与隔离验收；系统 Desktop 已知文件夹不受 APPDATA 重定向影响。
+  if (process.env.APPROUTE_DATA_DIR || process.env.APPROUTE_TEST_SANDBOX) return undefined
   if (process.platform === 'darwin') {
     const file = path.join(os.homedir(), 'Desktop', 'AppRoute - Restore Network.command')
     const target = path.join(folder, recoveryEntryName())

@@ -17,6 +17,8 @@ import type { SettingsImportResult } from '../../shared/settings.ts'
 import type { UpdateChannel } from '../../shared/updates.ts'
 import { settingsFileLimit } from '../../core/settingsTransfer.ts'
 
+// 隔离桌面验收可在后台操纵真实窗口，无需抢占用户键盘焦点。
+const backgroundTest = Boolean(process.env.APPROUTE_TEST_SANDBOX && process.env.APPROUTE_DATA_DIR && process.argv.includes('--approute-test-background'))
 app.setName('AppRoute')
 app.setPath('userData', path.join(appRouteDataDirectory(), 'desktop'))
 app.setAppUserModelId('com.approute.desktop')
@@ -64,6 +66,8 @@ async function stopBackendForUpdate() {
 function updateHasPendingMutation() {
   return [...pending.values()].some(task => task.action.startsWith('settings.') || task.action === 'inventory.write' || task.action === 'language.write' || task.action === 'updates.prepare' || task.action.startsWith('integration.') && !['integration.status', 'integration.diagnose', 'integration.history'].includes(task.action))
 }
+let trayClientLabel = ''
+
 function updateNativeLanguage() {
     const navigate = (destination: DesktopDestination) => { showWindow(); window!.webContents.send('approute:navigate', destination) }
     const shortcuts = () => [
@@ -72,23 +76,37 @@ function updateNativeLanguage() {
       { label: tr('查看连接检查'), click: () => navigate('connection') },
     ]
     window?.setTitle(tr('AppRoute 应用分流'))
-    tray!.setToolTip(tr("AppRoute 应用分流 · 双击打开"))
-    tray!.setContextMenu(Menu.buildFromTemplate([
+    tray?.setToolTip(trayClientLabel ? `${tr("AppRoute 应用分流")} · ${trayClientLabel}` : tr("AppRoute 应用分流 · 双击打开"))
+    tray?.setContextMenu(Menu.buildFromTemplate([
+      ...(trayClientLabel ? [{ label: trayClientLabel, enabled: false }, { type: 'separator' as const }] : []),
       { label: tr("打开 AppRoute"), click: showWindow },
       { label: tr("检查新应用"), click: () => { showWindow(); window!.webContents.send('approute:refresh') } },
       ...shortcuts(),
       { type: 'separator' }, { label: tr("恢复网络…"), click: () => void restoreFromTray() },
       { label: tr("打开独立恢复工具目录"), click: () => void shell.openPath(path.join(appRouteDataDirectory(), 'recovery')) },
-      { type: 'separator' }, { label: tr("退出 AppRoute（保留分流规则）"), click: () => app.quit() },
+      { type: 'separator' }, { label: tr("退出 AppRoute（关闭本地入口）"), click: () => app.quit() },
     ]))
     Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'AppRoute', submenu: [
       { label: tr("收至托盘"), click: () => window?.hide() },
       { label: tr("打开托盘菜单"), click: () => tray?.popUpContextMenu() },
       ...shortcuts(),
-      { type: 'separator' }, { label: tr("退出（保留分流规则）"), accelerator: 'CommandOrControl+Q', click: () => app.quit() },
+      { type: 'separator' }, { label: tr("退出（关闭本地入口）"), accelerator: 'CommandOrControl+Q', click: () => app.quit() },
     ] }, { label: tr("编辑"), submenu: [{ label: tr("撤销"), role: 'undo' }, { label: tr("复制"), role: 'copy' }, { label: tr("粘贴"), role: 'paste' }, { label: tr("全选"), role: 'selectAll' }] }]))
 }
-function showWindow() { if (!window || window.isDestroyed()) createWindow(); if (window!.isMinimized()) window!.restore(); window!.show(); window!.focus(); window!.webContents.send('approute:refresh') }
+
+async function refreshTraySummary() {
+  if (!tray) return
+  try {
+    const status = await request<{ connected: boolean }>('integration.status')
+    trayClientLabel = status.connected ? tr('本地分流入口') : tr('未连接')
+    updateNativeLanguage()
+  } catch { /* 托盘摘要为只读展示，失败不影响主流程。 */ }
+}
+function showWindow() {
+  if (!window || window.isDestroyed()) createWindow()
+  if (!backgroundTest) { if (window!.isMinimized()) window!.restore(); window!.show(); window!.focus() }
+  window!.webContents.send('approute:refresh')
+}
 function createWindow() {
   window = new BrowserWindow({ title: tr("AppRoute 应用分流"), width: 1440, height: 980, minWidth: 960, minHeight: 640, show: false, icon,
     backgroundColor: '#ffffff', autoHideMenuBar: true,
@@ -98,13 +116,13 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-attach-webview', event => event.preventDefault())
-  window.once('ready-to-show', () => window!.show())
+  if (!backgroundTest) window.once('ready-to-show', () => window!.show())
   void window.loadURL(`${desktopOrigin}/index.html`)
 }
 async function restoreFromTray() {
   if (installingUpdate) return
   showWindow()
-  const answer = await dialog.showMessageBox(window!, { type: 'question', title: tr("恢复网络"), message: tr("停用全部 AppRoute 专属分流？"), detail: tr("保留 Clash Party 原有规则和代理配置。收藏与应用列表保留。"), buttons: [tr("取消"), tr("恢复网络")], defaultId: 0, cancelId: 0 })
+  const answer = await dialog.showMessageBox(window!, { type: 'question', title: tr("恢复网络"), message: tr("停用全部 AppRoute 专属分流？"), detail: tr("请先在已接入的应用中恢复原代理设置，然后关闭本地入口。"), buttons: [tr("取消"), tr("恢复网络")], defaultId: 0, cancelId: 0 })
   if (answer.response !== 1) return
   try { const result = await request('integration.recover', {}); await dialog.showMessageBox(window!, { type: result.restored ? 'info' : 'warning', message: tr(result.message) }) }
   catch { await dialog.showMessageBox(window!, { type: 'error', message: tr("尚未确认恢复，请使用桌面上的 AppRoute - Restore Network 独立入口。") }) }
@@ -256,8 +274,11 @@ else {
     startBackend(); createWindow()
     void request('updates.status', { currentVersion: installedBuild.version }).catch(() => {})
     powerMonitor.on('resume', () => { window?.webContents.send('approute:resume'); void request('integration.reconcile').catch(() => {}).finally(() => window?.webContents.send('approute:refresh')) })
+    if (backgroundTest) { updateNativeLanguage(); return }
     tray = new Tray(process.platform === 'darwin' ? nativeImage.createFromPath(icon).resize({ width: 18, height: 18 }) : nativeImage.createFromPath(icon))
     tray.on('double-click', showWindow)
+    tray.on('right-click', () => { void refreshTraySummary() })
     updateNativeLanguage()
+    void refreshTraySummary()
   }).catch(() => { dialog.showErrorBox(tr("AppRoute 启动失败"), tr("请保留现有数据并重新打开应用。网络异常时可使用独立恢复入口。")); app.quit() })
 }
