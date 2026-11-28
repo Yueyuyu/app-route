@@ -9,12 +9,8 @@ import { reconcileProxyStrategy, strategyOwnership, strategyTestUrl } from './pr
 export const ownerId = 'approute-managed-v1'
 export const markerKey = 'x-approute-managed-v1'
 export const scriptHeader = '// AppRoute managed override v1; edit through AppRoute.'
-export const protectedProcesses = new Set(['codex.exe', 'chatgpt.exe', 'node.exe', 'approute.exe', 'clash party.exe', 'mihomo.exe', 'mihomo-alpha.exe', 'mihomo-smart.exe', 'powershell.exe', 'pwsh.exe'])
-for (const name of ['codex', 'chatgpt', 'node', 'approute', 'clash party', 'mihomo', 'mihomo-alpha', 'mihomo-smart', 'sh', 'bash', 'zsh', 'pwsh']) protectedProcesses.add(name)
-export function protectedProcessPath(value: string): boolean {
-  const bundle = macApplicationBundle(value)
-  return protectedProcesses.has(processBasename(value).toLowerCase()) || Boolean(bundle && ['approute.app', 'clash party.app', 'codex.app', 'chatgpt.app'].includes(processBasename(bundle).toLowerCase()))
-}
+export { protectedProcesses, protectedProcessPath } from '../shared/protectedApplications.ts'
+import { protectedProcesses, protectedProcessPath } from '../shared/protectedApplications.ts'
 
 // 共享系统宿主可能代表多个功能，不能把整台电脑的宿主流量当作一个普通应用管理。
 const systemHostProcesses = new Set([

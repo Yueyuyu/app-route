@@ -11,5 +11,15 @@ export function clashPartyDataDirectory(platform = process.platform, environment
   return platform === 'darwin' ? path.join(home, 'Library', 'Application Support', 'mihomo-party')
     : path.join(environment.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'mihomo-party')
 }
+export function flClashDataDirectory(platform = process.platform, environment = process.env, home = os.homedir()): string {
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'com.follow.clash')
+  return path.join(environment.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'com.follow', 'clash')
+}
+
+export function clashVergeDataDirectory(platform = process.platform, environment = process.env, home = os.homedir()): string {
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'io.github.clash-verge-rev.clash-verge-rev')
+  return path.join(environment.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'io.github.clash-verge-rev.clash-verge-rev')
+}
+
 export const nodeExecutableName = (platform = process.platform) => platform === 'win32' ? 'node.exe' : 'node'
 export const recoveryEntryName = (platform = process.platform) => platform === 'win32' ? 'Restore-Network.cmd' : 'Restore-Network.command'
