@@ -2,6 +2,12 @@
 
 AppRoute 自有代码采用 MIT。依赖及素材仍遵循各自许可证，品牌名称和商标权归各权利人。
 
+## Windows 按应用分流
+
+- 用户态传输库从 [ProxyBridge Windows 4.3.0 固定源码](https://github.com/InterceptSuite/ProxyBridge/tree/8cb9dceeed582fcd7c2baed8d20eec34934732fc/Windows/src) 构建，采用 MIT 许可。AppRoute 加入当前用户与进程核对，并移除系统防火墙变更与 DNS 采集。
+- [WinDivert 2.2.2-A 原始发行包](https://github.com/basil00/WinDivert/releases/tag/v2.2.2) 提供动态库和签名驱动。AppRoute 选择 LGPLv3 分发。[对应源代码](https://github.com/basil00/WinDivert/tree/v2.2.2)
+- Windows 包的 `resources/app/windows/network` 附带两项许可全文。AppRoute 启用程序只携带运行所需的组件。
+
 ## 界面与工具链
 
 - React / React DOM、Ant Design、Ant Design Icons、Vite：MIT。

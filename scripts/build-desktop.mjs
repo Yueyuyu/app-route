@@ -3,18 +3,31 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { build } from 'rolldown'
 import { packager } from '@electron/packager'
+import { buildWindowsRouting } from './build-windows-routing.mjs'
 
 const root = process.cwd()
-const stage = path.join(root, '.runtime', 'desktop-stage')
-const output = path.join(root, 'release')
+const windowsProcessPreview = process.platform === 'win32' && process.argv.includes('--windows-process-routing-preview')
+const stageName = windowsProcessPreview ? 'desktop-stage-process-preview' : 'desktop-stage'
+const stage = path.join(root, '.runtime', stageName)
+const output = windowsProcessPreview ? path.join(root, 'release', 'windows-process-routing-preview') : path.join(root, 'release')
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
 if (!['win32', 'darwin'].includes(process.platform) || !process.version.startsWith('v24.')) throw new Error('桌面打包需要 Windows 或 macOS 和 Node.js 24。')
 await fs.mkdir(stage, { recursive: true })
 await build({ input: 'src/main/desktop/main.ts', platform: 'node', external: ['electron', /^node:/], output: { file: path.join(stage, 'main.cjs'), format: 'cjs', codeSplitting: false } })
 await build({ input: 'src/preload/index.ts', platform: 'node', external: ['electron'], output: { file: path.join(stage, 'preload.cjs'), format: 'cjs', codeSplitting: false } })
 await build({ input: 'src/main/desktop/backend.ts', platform: 'node', external: [/^node:/], output: { file: path.join(stage, 'backend.mjs'), format: 'esm', codeSplitting: false } })
-await fs.cp(path.join(root, 'dist'), path.join(stage, 'ui'), { recursive: true })
-await fs.mkdir(path.join(stage, 'windows'), { recursive: true })
+// Vite 的文件名包含内容哈希。复用暂存区时必须清除上一版的界面资源。
+const stagedUi = path.join(stage, 'ui')
+if (await fs.realpath(stage) !== path.join(await fs.realpath(root), '.runtime', stageName)) throw new Error('桌面暂存目录超出项目范围。')
+await fs.rm(stagedUi, { recursive: true, force: true })
+await fs.cp(path.join(root, 'dist'), stagedUi, { recursive: true })
+const windowsResources = path.join(stage, 'windows')
+await fs.mkdir(windowsResources, { recursive: true })
+if (await fs.realpath(windowsResources) !== path.join(await fs.realpath(stage), 'windows')) throw new Error('Windows 资源目录超出桌面暂存范围。')
+const networkResources = path.join(windowsResources, 'network')
+// 清除旧版暂存产物，避免常规构建意外包含实验组件。
+await fs.rm(networkResources, { recursive: true, force: true })
+if (windowsProcessPreview) await buildWindowsRouting(networkResources)
 for (const file of ['scan-applications.ps1', 'extract-application-icon.ps1']) await fs.copyFile(path.join(root, 'src/main/platform/windows', file), path.join(stage, 'windows', file))
 await fs.copyFile(path.join(root, '.runtime', 'recovery.cjs'), path.join(stage, 'recovery.cjs'))
 await fs.mkdir(path.join(stage, 'runtime'), { recursive: true })
