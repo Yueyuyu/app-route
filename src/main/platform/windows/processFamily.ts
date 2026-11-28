@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Application } from '../../../shared/application.ts'
 import { identifyProcessFamily, validProcessPath, type RunningProcess } from '../../../core/processFamily.ts'
+import { trustedTencentRuntimes } from './tencentRuntime.ts'
 import { protectedProcesses } from '../../../core/managedRouting.ts'
 
 /** 只预识别名称明确属于该程序的独立安装目录，不递归 Desktop/Tools 等共享目录。 */
@@ -46,7 +47,8 @@ export async function resolveProcessFamily(app: Application, previousPaths: stri
   if (process.platform !== 'win32') throw new Error('自动识别进程目前仅支持 Windows。')
   if (!app.path || !/^[a-z]:\\/i.test(app.path) || !validProcessPath(app.path) || !await fs.stat(app.path).then(s => s.isFile(), () => false)) throw new Error('主程序不存在或路径不可读取，请重新扫描。')
   const [running, bundled] = await Promise.all([runningProcesses(), runningOnly ? [] : bundledExecutables(app.path)])
-  const result = identifyProcessFamily(app, running, [...previousPaths, ...bundled])
+  const external = await trustedTencentRuntimes(app.path, [...previousPaths, ...running.map(process => process.path)])
+  const result = identifyProcessFamily(app, running, [...previousPaths, ...bundled], external)
   if (bundled.length) result.processWarnings = ['已按独立安装目录预识别组件，并结合运行中的父子关系核对；只写入各 exe 的精确路径。', ...(result.processWarnings ?? [])]
   return result
 }

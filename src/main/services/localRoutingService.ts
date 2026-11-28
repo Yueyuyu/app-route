@@ -190,7 +190,8 @@ export class LocalRoutingService {
         try {
           const app = { ...entry, path: entry.processPaths![0], source: 'manual' as const, category: '' }
           const found = await this.windows!.identify(app, entry.processPaths, true)
-          if (found.processPaths?.some(file => !entry.processPaths!.some(old => processPathKey(old) === processPathKey(file)))) {
+          const known = new Set(entry.processPaths!.map(processPathKey))
+          if (found.processPaths && (found.processPaths.length !== known.size || found.processPaths.some(file => !known.has(processPathKey(file))))) {
             updates.set(entry.id, { ...entry, processPaths: found.processPaths, processes: found.processes })
           }
         } catch { failed = true }
