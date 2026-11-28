@@ -189,7 +189,7 @@ export class LocalRoutingService {
       await Promise.all(active.map(async entry => {
         try {
           const app = { ...entry, path: entry.processPaths![0], source: 'manual' as const, category: '' }
-          const found = await this.windows!.identify(app, entry.processPaths)
+          const found = await this.windows!.identify(app, entry.processPaths, true)
           if (found.processPaths?.some(file => !entry.processPaths!.some(old => processPathKey(old) === processPathKey(file)))) {
             updates.set(entry.id, { ...entry, processPaths: found.processPaths, processes: found.processes })
           }
@@ -279,7 +279,8 @@ export class LocalRoutingService {
           if (app.mode === 'rule') { entries.delete(app.id); continue }
           // 旧手动入口在启动、历史读取及导入时不会自动获得按进程接管能力。
           const useProcess = Boolean(this.windows && (!_source && !context || existing?.windowsProcess))
-          const verified = useProcess ? await this.windows!.identify(app) : app
+          // 切换出口时仍覆盖已核实但暂时退出的组件，只沿用后台保存的身份。
+          const verified = useProcess ? await this.windows!.identify(app, existing?.windowsProcess ? existing.processPaths : undefined) : app
           const identity = applicationEntry(verified)
           if (useProcess) { identity.processPaths = verified.processPaths; identity.processes = verified.processes }
           const requestedPort = context?.ports?.get(app.id)

@@ -9,6 +9,7 @@ import test, { type TestContext } from 'node:test'
 import { WindowsProcessRouter, processLeaseFile } from '../src/main/platform/windows/processRouter.ts'
 import { listenForApplication } from '../src/main/services/applicationProxy.ts'
 import { LocalRoutingService } from '../src/main/services/localRoutingService.ts'
+import { identifyProcessFamily } from '../src/core/processFamily.ts'
 import { routingPresentation } from '../src/core/applicationInventory.ts'
 import type { Application } from '../src/shared/application.ts'
 import type { WindowsRoutingStatus } from '../src/shared/windowsProcessRouting.ts'
@@ -93,6 +94,21 @@ test('进程分流会补入晚启动的可信辅助进程，核对和撤销并�
   resume(); await refresh
   assert.equal((await other.service.state()).managed.length, 0)
   assert.equal(other.router.state(app.id), undefined)
+})
+test('切换联网方式时继续覆盖已经退出的可信辅助进程', async t => {
+  const helper = 'C:\\Apps\\Music\\Helpers\\Audio.exe'
+  const main = { pid: 41, parentPid: 1, path: app.path! }
+  let running = [main, { pid: 42, parentPid: main.pid, path: helper }]
+  const f = await fixture(t, async (application, previous) => identifyProcessFamily(application, running, previous))
+  const first = await f.service.applyAutomatically({ revision: 'initial', applications: [app] })
+  assert.deepEqual(first.status.managed[0].processPaths, [app.path, helper])
+  running = [main]
+  const changed = await f.service.applyAutomatically({ revision: first.status.revision, applications: [
+    { ...app, mode: 'proxy', processPaths: ['C:\\Other\\Foreign.exe'] },
+  ] })
+  assert.deepEqual(changed.status.managed[0].processPaths, [app.path, helper])
+  const udpRules = f.rules.filter(rule => rule.protocol === 1)
+  assert.ok(udpRules.length > 0 && udpRules.every(rule => rule.paths.split(';').includes(helper)))
 })
 test('真实套接字验证进程命中与出口，拒绝伪造来源、控制端口及递归 CONNECT', async t => {
   const f = await fixture(t)
