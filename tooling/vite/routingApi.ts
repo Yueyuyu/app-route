@@ -7,7 +7,7 @@ import { localRoutingAction } from '../../src/main/services/localRoutingActions.
 import { appRouteDataDirectory } from '../../src/main/platform/paths.ts'
 import { previewPort } from './applicationScanner.ts'
 
-async function readBody(request: IncomingMessage): Promise<any> {
+async function readBody(request: IncomingMessage): Promise<unknown> {
   let size = 0
   const chunks: Buffer[] = []
   for await (const chunk of request) {

@@ -23,7 +23,7 @@ export function initializeLanguage() {
   return serial(async () => {
     let next = { ...settings, systemLanguages: [...navigator.languages] }
     try {
-      if (window.appRoute) next = await window.appRoute.request<LanguageSettings>('language.read')
+      if (window.appRoute) next = await window.appRoute.request('language.read')
       else { const saved = localStorage.getItem(storageKey); if (isLanguagePreference(saved)) next.language = saved }
       updateLanguage(next, await loadTranslator(resolveLocale(next.language, next.systemLanguages)))
     } catch {
@@ -45,7 +45,7 @@ export function setLanguage(language: LanguagePreference) {
     let next = { ...settings, language }
     const locale = resolveLocale(language, settings.systemLanguages)
     let translated = await loadTranslator(locale)
-    if (window.appRoute) next = await window.appRoute.request<LanguageSettings>('language.write', { language })
+    if (window.appRoute) next = await window.appRoute.request('language.write', { language })
     else localStorage.setItem(storageKey, language)
     if (resolveLocale(next.language, next.systemLanguages) !== locale) translated = await loadTranslator(resolveLocale(next.language, next.systemLanguages))
     updateLanguage(next, translated)

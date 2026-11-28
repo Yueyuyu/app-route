@@ -34,7 +34,7 @@ export function useApplicationInventory() {
     generation.current++; setWritable(false)
     await saveChain.current
     try {
-      const value = await window.appRoute.request<InventoryPreferences>('inventory.read')
+      const value = await window.appRoute.request('inventory.read')
       revision.current = value.revision
       setApplications(migrateInventory(value)); setFavorites(value.favorites); setWritable(true); setSaveError(false)
     } catch { setError('本机应用资料无法读取，已保留原文件；本次收藏暂时不能保存。'); setSaveError(true) }
@@ -42,7 +42,7 @@ export function useApplicationInventory() {
   useEffect(() => {
     if (!window.appRoute) return
     let active = true
-    void window.appRoute.request<InventoryPreferences>('inventory.read').then(value => {
+    void window.appRoute.request('inventory.read').then(value => {
       if (active) { revision.current = value.revision; setApplications(migrateInventory(value)); setFavorites(value.favorites); setWritable(true) }
     }).catch(() => { if (active) { setError('本机应用资料无法读取，已保留原文件；本次收藏暂时不能保存。'); setSaveError(true) } })
       .finally(() => { if (active) setReady(true) })
@@ -76,7 +76,7 @@ export function useApplicationInventory() {
   }, [])
   const refreshRunning = useCallback(async () => {
     try {
-      const result = window.appRoute ? await window.appRoute.request<RunningApplicationProcess[]>('applications.running') : await fetch('/api/applications/running', { headers: { 'X-AppRoute-UI': '1' } }).then(async response => { if (!response.ok) throw new Error(); return response.json() })
+      const result = window.appRoute ? await window.appRoute.request('applications.running') : await fetch('/api/applications/running', { headers: { 'X-AppRoute-UI': '1' } }).then(async response => { if (!response.ok) throw new Error(); return response.json() })
       setRunning(result); setRunningError(''); return result
     } catch { setRunning([]); setRunningError('暂时无法读取运行中的应用，请稍后重试。') }
   }, [])
@@ -99,7 +99,7 @@ export function useApplicationInventory() {
         if (expectedGeneration !== generation.current) return
         try {
           if (window.appRoute) {
-            const result = await window.appRoute.request<{ revision?: string }>('inventory.write', { ...preferences, revision: revision.current })
+            const result = await window.appRoute.request('inventory.write', { ...preferences, revision: revision.current })
             if (expectedGeneration === generation.current) revision.current = result.revision
           }
           else { localStorage.setItem(storageKey, JSON.stringify(preferences)); localStorage.setItem('approute.favorites.v1', JSON.stringify(favorites)) }

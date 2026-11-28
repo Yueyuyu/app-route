@@ -3,9 +3,13 @@ import type { Application } from '../../shared/application'
 import type { ApplicationIconState } from '../../shared/applicationIcon'
 import { settingsError } from '../settingsError'
 
+import type { DesktopArgs } from '../../shared/desktopContract'
+
+type IconAction = 'state' | 'scan' | 'register' | 'replace' | 'reset'
 let session: string | undefined
-async function iconRequest(action: string, body?: unknown): Promise<ApplicationIconState> {
-  if (window.appRoute) return window.appRoute.request(`icons.${action}` as import('../../shared/desktop').DesktopAction, body)
+async function iconRequest<K extends IconAction>(action: K, ...args: DesktopArgs<`icons.${NoInfer<K>}`>): Promise<ApplicationIconState> {
+  const body = args[0]
+  if (window.appRoute) return window.appRoute.request(`icons.${action}` as const, ...args)
   if (body !== undefined && !session) {
     const response = await fetch('/api/icons/session', { headers: { 'X-AppRoute-UI': '1' } })
     if (!response.ok) throw new Error('无法建立图标管理会话，请刷新页面。')
@@ -57,9 +61,9 @@ export function ApplicationIconsProvider({ applications, children, onResolved }:
     const frame = window.requestAnimationFrame(() => { timer = window.setTimeout(() => void register(), 0) })
     return () => { active = false; window.cancelAnimationFrame(frame); window.clearTimeout(timer) }
   }, [identities, refresh])
-  async function mutate(action: string, body: unknown) {
+  async function mutate<K extends 'scan' | 'replace' | 'reset'>(action: K, ...args: DesktopArgs<`icons.${NoInfer<K>}`>) {
     setBusy(true); setError(''); const current = ++sequence.current
-    try { const result = await iconRequest(action, body); if (current === sequence.current) { setState(result); setFailedImages([]) } }
+    try { const result = await iconRequest(action, ...args); if (current === sequence.current) { setState(result); setFailedImages([]) } }
     catch (e) { setError(settingsError(e, '图标操作失败')); throw e }
     finally { setBusy(false) }
   }

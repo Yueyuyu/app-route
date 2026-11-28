@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Alert, Button, Empty, Input, Modal, Select, Space, Table, Tag } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
-import type { IntegrationStatus, ManagedApplication, AutomaticApplyResult } from '../../shared/integration'
+import type { IntegrationStatus, ManagedApplication } from '../../shared/integration'
 import type { DomainException } from '../../shared/domainExceptions'
 import { validateDomainExceptions } from '../../core/domainExceptions'
 import { integrationRequest } from '../hooks/useRoutingIntegration'
@@ -28,7 +28,7 @@ export function DomainExceptionsPanel({ managed, status, busy, setBusy, open, se
     try { exceptions = validateDomainExceptions(rows) } catch (error) { setError(settingsError(error, '操作失败')); return }
     setWorking(true); setBusy(true); setError('')
     try {
-      const result = await integrationRequest<AutomaticApplyResult>('domain-exceptions', { applicationId: managed.id, revision, exceptions })
+      const result = await integrationRequest('domain-exceptions', { applicationId: managed.id, revision, exceptions })
       if (result.outcome !== 'applied') throw new Error(result.message)
       setOpen(false)
     } catch (error) { setError(settingsError(error, '操作失败')) }

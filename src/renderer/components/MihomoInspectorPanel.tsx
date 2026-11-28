@@ -11,7 +11,7 @@ export function MihomoInspectorPanel({ busy }: { busy: boolean }) {
     if (busy || checking) return
     setChecking(true); setResult(undefined); setError('')
     try {
-      const value = await window.appRoute!.request<MihomoEndpointInspection | null>('backend.pick-mihomo')
+      const value = await window.appRoute!.request('backend.pick-mihomo')
       if (value) setResult(value)
     } catch { setError('操作失败') }
     finally { setChecking(false) }

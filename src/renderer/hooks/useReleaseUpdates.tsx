@@ -28,7 +28,7 @@ function useUpdateState() {
     if (!bridge) return
     let received = false, mounted = true
     const unsubscribe = bridge.onUpdateDownload?.(value => { received = true; setDownloadState(value) })
-    void bridge.request<UpdateDownload>('updates.download-state').then(value => { if (mounted && !received) setDownloadState(value) }).catch(() => {})
+    void bridge.request('updates.download-state').then(value => { if (mounted && !received) setDownloadState(value) }).catch(() => {})
     return () => { mounted = false; unsubscribe?.() }
   }, [])
   async function download() {
@@ -38,10 +38,10 @@ function useUpdateState() {
     catch (error) { setActionError(settingsError(error, '升级准备未完成，请重新检查；现有设置保持不变。')) }
   }
   async function install() {
-    if (!window.appRoute || installing) return
+    if (!window.appRoute || installing || !downloadState.channel || !downloadState.version) return
     setInstalling(true); setActionError(''); setManualOpened(false)
     try {
-      const value = await window.appRoute.request<{ started: boolean; manual: boolean }>('updates.install', { channel: downloadState.channel, version: downloadState.version })
+      const value = await window.appRoute.request('updates.install', { channel: downloadState.channel, version: downloadState.version })
       setManualOpened(value.manual)
       if (!value.started) setInstalling(false)
     } catch (error) { setActionError(settingsError(error, '安装器未能启动，请重试或打开下载目录。')); setInstalling(false) }
@@ -62,7 +62,7 @@ function useUpdateState() {
     setChecking(true)
     const task = (async () => {
       try {
-        const value = await window.appRoute!.request<UpdateCheck>('updates.check', { channel: requested })
+        const value = await window.appRoute!.request('updates.check', { channel: requested })
         if (requested === activeChannel.current) setResult(value)
       } catch {
         if (requested === activeChannel.current) setResult({ channel: requested, currentVersion: buildInfo.version, checkedAt: new Date().toISOString(), state: 'unavailable', reason: 'network' })

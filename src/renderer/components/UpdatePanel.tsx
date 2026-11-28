@@ -18,7 +18,7 @@ export function UpdatePanel() {
   useEffect(() => {
     if (installing) return
     let mounted = true
-    void window.appRoute?.request<UpgradeVerification>('updates.status').then(value => { if (mounted) setUpgrade(value) }).catch(() => { if (mounted) setUpgrade({ state: 'unavailable' }) })
+    void window.appRoute?.request('updates.status').then(value => { if (mounted) setUpgrade(value) }).catch(() => { if (mounted) setUpgrade({ state: 'unavailable' }) })
     return () => { mounted = false }
   }, [downloadState.phase, installing])
   const failure = result?.reason === 'rate-limit' ? 'GitHub 暂时限制请求，请十五分钟后再检查。' : result?.reason === 'missing-package' ? '发布附件尚不完整，暂不提供下载，请稍后检查。' : result && resultLabels[result.state]

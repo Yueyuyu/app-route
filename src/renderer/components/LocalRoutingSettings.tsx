@@ -27,7 +27,7 @@ export function LocalRoutingSettings({ status, open, onOpen, refresh, busy, diag
   async function save() {
     setWorking(true); setError('')
     try {
-      await integrationRequest('upstream', { mode, ...(mode === 'manual' ? { port } : {}), revision: status.revision })
+      await integrationRequest('upstream', { mode, ...(mode === 'manual' && port !== null ? { port } : {}), revision: status.revision })
       await refresh(); void message.success(t('本地入口设置已保存。')); onOpen(false)
     } catch (e) { setError(settingsError(e, '保存失败，请重试。')) }
     finally { setWorking(false) }

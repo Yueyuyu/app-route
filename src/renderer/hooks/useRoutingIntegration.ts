@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AutomaticApplyResult, IntegrationStatus } from '../../shared/integration.ts'
+import type { IntegrationStatus } from '../../shared/integration.ts'
 import type { Application, RouteMode } from '../../shared/application.ts'
 import { RoutingQueue, type PendingRoute } from '../../core/routingQueue.ts'
 import type { ProxyStrategy } from '../../shared/proxyStrategy.ts'
 import { SingleFlight, startStatusPolling } from '../../core/statusRefresh.ts'
 import { settingsError } from '../settingsError'
 
+import type { DesktopAction, DesktopArgs, DesktopResult } from '../../shared/desktopContract'
+type IntegrationAction = Extract<DesktopAction, `integration.${string}`>
+type IntegrationName = IntegrationAction extends `integration.${infer Name}` ? Name : never
+
 let token: string | undefined
-export async function integrationRequest<T>(action: string, body?: unknown): Promise<T> {
-  if (window.appRoute) return window.appRoute.request<T>(`integration.${action}` as import('../../shared/desktop').DesktopAction, body)
+export async function integrationRequest<K extends IntegrationName>(action: K, ...args: DesktopArgs<`integration.${NoInfer<K>}`>): Promise<DesktopResult<`integration.${K}`>> {
+  const body = args[0]
+  if (window.appRoute) return window.appRoute.request(`integration.${action}` as const, ...args)
   if (body !== undefined && !token) {
     const result = await fetch('/api/integration/session', { headers: { 'X-AppRoute-UI': '1' } }).then(res => res.json())
     token = result.session
@@ -20,7 +25,7 @@ export async function integrationRequest<T>(action: string, body?: unknown): Pro
   const result = await response.json()
   if (response.status === 403) token = undefined
   if (!response.ok) throw new Error(result.error ?? '操作失败')
-  return result as T
+  return result as DesktopResult<`integration.${K}`>
 }
 
 export function useRoutingIntegration() {
@@ -39,7 +44,7 @@ export function useRoutingIntegration() {
   const refresh = useCallback(() => refreshFlight.current.run(async () => {
     const sequence = ++requestSequence.current
     try {
-      const next = await integrationRequest<IntegrationStatus>('status')
+      const next = await integrationRequest('status')
       if (sequence === requestSequence.current) { currentStatus.current = next; setStatus(next); setError('') }
       return currentStatus.current
     } catch (error) {
@@ -59,7 +64,7 @@ export function useRoutingIntegration() {
       if (!current?.connected || current.pending) throw new Error('尚未连接或上一轮操作未确认，请检查恢复状态后重试。')
       setFailures(values => Object.fromEntries(Object.entries(values).filter(([id]) => !applications.some(app => app.id === id))))
       try {
-        return await integrationRequest<AutomaticApplyResult>('apply-automatic', { revision: current.revision, target,
+        return await integrationRequest('apply-automatic', { revision: current.revision, target,
           applications: applications.map(({ icon: _icon, processPaths: _paths, processWarnings: _warnings, ...app }) => app) })
       } catch (error) { await refresh(); throw error }
     },
@@ -93,7 +98,7 @@ export function useRoutingIntegration() {
       const current = await refresh()
       if (!current?.connected || current.pending) throw new Error('尚未连接或上一轮操作未确认，请检查恢复状态。')
       if (expectedRevision !== undefined && expectedRevision !== current.revision) throw new Error('设置已经变化，请关闭后重新打开代理策略。')
-      const result = await integrationRequest<AutomaticApplyResult>('proxy-strategy', { strategy, revision: current.revision, missingTargetAction })
+      const result = await integrationRequest('proxy-strategy', { strategy, revision: current.revision, missingTargetAction })
       requestSequence.current++; currentStatus.current = result.status; setStatus(result.status)
       if (result.outcome !== 'applied') throw new Error(result.message)
     } finally { await refresh(); strategyBusy.current = false; setGroupBusy(false) }

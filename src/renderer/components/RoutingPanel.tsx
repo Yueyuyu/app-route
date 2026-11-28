@@ -3,7 +3,7 @@ import { t, outletLabel } from '../i18n'
 import { Alert, App, Button, Drawer, Tooltip } from 'antd'
 import { ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import { useRef, useState } from 'react'
-import type { AutomaticApplyResult, IntegrationStatus } from '../../shared/integration'
+import type { IntegrationStatus } from '../../shared/integration'
 import type { NetworkDiagnostics } from '../hooks/useNetworkDiagnostics'
 import { integrationRequest } from '../hooks/useRoutingIntegration'
 import { settingsError } from '../settingsError'
@@ -47,14 +47,15 @@ export function RoutingPanel({ status, error, refresh, busy: applying, setProxyS
 
   const proxyCount = applications.filter(app => app.mode === 'proxy').length
   const directCount = applications.filter(app => app.mode === 'direct').length
-  async function run(action: string) {
+  async function run(action: 'recover' | 'sync-saved' | 'diagnose') {
     setWorking(action)
     try {
       if (action === 'diagnose') { if (await diagnostics.run()) { setTab('recovery'); setInspectionOpen(true) } }
       else if (action === 'sync-saved') {
-        const result = await integrationRequest<AutomaticApplyResult>('sync-saved', { revision: status?.revision })
+        if (!status) return
+        const result = await integrationRequest('sync-saved', { revision: status.revision })
         void (result.outcome === 'applied' ? message.success(t(result.message)) : message.warning(t(result.message)))
-      } else { const result = await integrationRequest<{ restored: boolean; message: string }>(action, {}); void (result.restored ? message.success(t(result.message)) : message.warning(t(result.message))) }
+      } else { const result = await integrationRequest(action, {}); void (result.restored ? message.success(t(result.message)) : message.warning(t(result.message))) }
     } catch (e) { void message.error(t(settingsError(e, "操作失败"))) }
     finally { if (action !== 'diagnose') await refresh(); setWorking('') }
   }

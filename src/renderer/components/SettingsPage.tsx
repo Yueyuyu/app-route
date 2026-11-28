@@ -12,7 +12,7 @@ import { SettingsScenariosPanel } from './SettingsScenariosPanel'
 import { ImportDifferences, ImportGlobalDifferences } from './SettingsImportDetails'
 import { useTheme, type ThemePreference } from '../theme'
 import type { IntegrationStatus } from '../../shared/integration'
-import type { ImportRow, SettingsImportResult, SettingsPreview } from '../../shared/settings'
+import type { ImportRow, SettingsPreview } from '../../shared/settings'
 
 interface Props {
   status?: IntegrationStatus
@@ -41,14 +41,14 @@ export function SettingsPage({ status, onRefreshStatus, busy, setBusy, onImporte
   }
   async function pick() {
     setBusy(true); setNotice(undefined)
-    try { const value = await window.appRoute!.request<SettingsPreview | null>('settings.pick-import'); if (value) showPreview(value) }
+    try { const value = await window.appRoute!.request('settings.pick-import'); if (value) showPreview(value) }
     catch (error) { setNotice({ error: true, text: settingsError(error, '导入失败，请重新预览。') }) }
     finally { setBusy(false) }
   }
   async function checkPaths() {
     setBusy(true); setNotice(undefined)
     try {
-      const value = await window.appRoute!.request<SettingsPreview>('settings.path-preview')
+      const value = await window.appRoute!.request('settings.path-preview')
       if (value.rows.length) showPreview(value)
       else setNotice({ error: false, text: '未发现失效的已管理程序路径。' })
     } catch (error) { setNotice({ error: true, text: settingsError(error, '导入失败，请重新预览。') }) }
@@ -58,14 +58,14 @@ export function SettingsPage({ status, onRefreshStatus, busy, setBusy, onImporte
     if (!preview || !binding || !candidate) return
     setBusy(true); setBindingError('')
     try {
-      const value = await window.appRoute!.request<SettingsPreview>('settings.bind', { token: preview.token, key: binding.key, candidate })
+      const value = await window.appRoute!.request('settings.bind', { token: preview.token, key: binding.key, candidate })
       setPreview(value); setKeys([]); setRestoreUpstream(false); setRestoreStrategy(false); setRestoreLanguage(false); setBinding(undefined)
     } catch (error) { setBindingError(settingsError(error, '导入失败，请重新预览。')) }
     finally { setBusy(false) }
   }
   async function exportSettings() {
     setBusy(true)
-    try { const result = await window.appRoute!.request<{ saved: boolean }>('settings.export'); if (result.saved) void message.success(t('设置已导出')) }
+    try { const result = await window.appRoute!.request('settings.export'); if (result.saved) void message.success(t('设置已导出')) }
     catch (error) { void message.error(t(settingsError(error, '导出失败，请重试。'))) }
     finally { setBusy(false) }
   }
@@ -73,7 +73,7 @@ export function SettingsPage({ status, onRefreshStatus, busy, setBusy, onImporte
     if (!preview) return
     setBusy(true); setNotice(undefined)
     try {
-      const result = await window.appRoute!.request<SettingsImportResult>('settings.import', { token: preview.token, keys, applyRouting, restoreStrategy: applyRouting && restoreStrategy, restoreUpstream: applyRouting && restoreUpstream, restoreLanguage })
+      const result = await window.appRoute!.request('settings.import', { token: preview.token, keys, applyRouting, restoreStrategy: applyRouting && restoreStrategy, restoreUpstream: applyRouting && restoreUpstream, restoreLanguage })
       setPreview(undefined)
       setNotice({ error: result.warnings.length > 0, text: result.routingApplied ? '所选设置已导入，分流规则已就绪；新连接仍需验证。' : '应用资料与收藏已导入，现有分流保持不变。', warnings: result.warnings })
     } catch (error) { setNotice({ error: true, text: settingsError(error, '导入失败，请重新预览。') }); setPreview(undefined) }

@@ -15,9 +15,8 @@ import { SettingsScenarios } from '../services/settingsScenarios.ts'
 import { UpgradeVerificationService } from '../services/upgradeVerification.ts'
 import { scanApplications } from '../platform/applications.ts'
 import { runningApplications } from '../platform/applications.ts'
-import { validateDesktopRequest } from './boundary.ts'
+import { parseDesktopMessage, type DesktopMessage } from '../../shared/desktopContract.ts'
 import type { ApplicationScanResult } from '../../shared/application.ts'
-import type { DesktopAction } from '../../shared/desktop.ts'
 
 // 后台使用随桌面包携带的真正 Node 运行时，离线恢复复制同一运行时，不复制 Electron.exe。
 const resources = path.dirname(fileURLToPath(import.meta.url))
@@ -37,7 +36,8 @@ async function scan(force = false) {
   if (!force && cachedScan && Date.now() - lastScan < 60000) return cachedScan
   const result = await service.timings.measure('应用扫描', () => icons.scanApplications()); cachedScan = result; lastScan = Date.now(); return result
 }
-async function dispatch(action: DesktopAction, body: any = {}) {
+async function dispatch(message: DesktopMessage) {
+  const { action, body } = message
   if (action === 'integration.history') return readRoutingHistory(dataRoot, 'archive')
   if (action === 'integration.diagnostics-export') return diagnosticExport(await service.status())
   if (action.startsWith('integration.')) return localRoutingAction(service, action.slice('integration.'.length), body)
@@ -90,11 +90,17 @@ async function dispatch(action: DesktopAction, body: any = {}) {
 export function safeDesktopError(error: unknown) {
   return error instanceof Error && !(error as NodeJS.ErrnoException).code && !(error instanceof SyntaxError) && /^[\u4e00-\u9fff]/.test(error.message) ? error.message : '本机操作失败，请重试；网络异常时可使用独立恢复入口。'
 }
-process.on('message', async (request: { id: number; action: DesktopAction; body?: unknown }) => {
+process.on('message', async (request: { id: number; action?: unknown; body?: unknown }) => {
   if (!request || !Number.isSafeInteger(request.id)) return
-  const mutation = request.action === 'updates.prepare' || request.action?.startsWith('settings.') || request.action?.startsWith('integration.') && !['integration.status', 'integration.diagnose', 'integration.history'].includes(request.action)
-  if (mutation) mutations++
-  try { validateDesktopRequest(request.action, request.body); const value = await dispatch(request.action, request.body); if (process.connected) process.send?.({ id: request.id, value }) }
+  let mutation = false
+  try {
+    const message = parseDesktopMessage(request.action, request.body)
+    const action = message.action
+    mutation = action === 'updates.prepare' || action.startsWith('settings.') || action.startsWith('integration.') && !['integration.status', 'integration.diagnose', 'integration.history'].includes(action)
+    if (mutation) mutations++
+    const value = await dispatch(message)
+    if (process.connected) process.send?.({ id: request.id, value })
+  }
   catch (error) { if (process.connected) process.send?.({ id: request.id, error: safeDesktopError(error) }) }
   finally { if (mutation) mutations--; if (disconnected && !mutations && !checking) process.exit(0) }
 })

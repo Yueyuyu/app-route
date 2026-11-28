@@ -18,7 +18,7 @@ export function ConnectionInspector({ status, error, diagnostics, tab, setTab, r
   async function previewRepair() {
     setRepairing(true)
     try {
-      const preview = await integrationRequest<{ fingerprint: string; applications: { name: string; mode: string; processCount: number }[] }>('repair-preview', {})
+      const preview = await integrationRequest('repair-preview', {})
       modal.confirm({ title: t('恢复对应管理记录'), width: 560, okText: t('核对无误，恢复记录'), cancelText: t('取消'),
         content: <><p>{t('仅补回下面的管理记录，不重载或改写当前分流。损坏原文保留在本机备份。')}</p><div style={{ maxHeight: 320, overflow: 'auto' }}>{preview.applications.map((app, index) => <p key={index}>{app.name} · {app.mode === 'proxy' ? t('跟随代理组') : t('直接联网')} · {t('{0} 个进程', [app.processCount])}</p>)}</div></>,
         onOk: async () => { try { await integrationRequest('repair-records', { fingerprint: preview.fingerprint }); await refresh(); void message.success(t('管理记录已恢复')) } catch (error) { void message.error(t(settingsError(error, '操作失败'))); throw error } } })
@@ -27,7 +27,7 @@ export function ConnectionInspector({ status, error, diagnostics, tab, setTab, r
   }
   async function exportReport() {
     setExporting(true)
-    try { const result = await integrationRequest<{ saved: boolean }>('diagnostics-export', {}); if (result.saved) void message.success(t('诊断文件已保存')) }
+    try { const result = await integrationRequest('diagnostics-export', {}); if (result.saved) void message.success(t('诊断文件已保存')) }
     catch (error) { void message.error(t(settingsError(error, '操作失败'))) }
     finally { setExporting(false) }
   }

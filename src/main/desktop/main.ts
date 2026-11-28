@@ -13,7 +13,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { desktopAssetPath, desktopOrigin, isTrustedDesktopSender, validateDesktopRequest } from './boundary.ts'
 import type { DesktopAction, DesktopDestination } from '../../shared/desktop.ts'
-import type { SettingsImportResult } from '../../shared/settings.ts'
+import { parseDesktopMessage, type DesktopArgs, type DesktopResult } from '../../shared/desktopContract.ts'
+import type { SettingsSnapshot } from '../../shared/settings.ts'
+import type { diagnosticExport } from '../services/diagnosticExport.ts'
+
+// 后台返回导出数据，主进程选择保存位置后才向页面返回保存结果。
+type BackendResult<K extends DesktopAction> = K extends 'settings.backup-export' ? SettingsSnapshot
+  : K extends 'integration.diagnostics-export' ? ReturnType<typeof diagnosticExport> : DesktopResult<K>
 import type { UpdateChannel } from '../../shared/updates.ts'
 import { settingsFileLimit } from '../../core/settingsTransfer.ts'
 
@@ -30,7 +36,7 @@ let systemLanguages: string[] = []
 const tr = (source: string) => translate(resolveLocale(language, systemLanguages), source)
 const languageSettings = () => ({ language, systemLanguages })
 let languageWrite: Promise<unknown> = Promise.resolve()
-const pending = new Map<number, { action: DesktopAction; resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+const pending = new Map<number, { action: DesktopAction; resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 const resources = app.getAppPath()
 let updates: ReleaseUpdateService, updateInstaller: UpdateInstaller, installedBuild: BuildInfo
 let installingUpdate = false, installerStarted = false
@@ -40,17 +46,18 @@ function startBackend() {
   if (worker && worker.exitCode === null) throw new Error(tr('桌面后台正在结束，请稍后重试。'))
   const child = fork(path.join(resources, 'backend.mjs'), [], { execPath: path.join(resources, 'runtime', nodeExecutableName()), execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, NODE_OPTIONS: undefined } })
   worker = child
-  child.on('message', (response: any) => { const task = pending.get(response.id); if (!task) return; clearTimeout(task.timer); pending.delete(response.id); response.error ? task.reject(new Error(response.error)) : task.resolve(response.value) })
+  child.on('message', (response: { id?: number; value?: unknown; error?: string }) => { if (!response || typeof response.id !== 'number') return; const task = pending.get(response.id); if (!task) return; clearTimeout(task.timer); pending.delete(response.id); response.error ? task.reject(new Error(response.error)) : task.resolve(response.value) })
   const failed = () => { if (worker !== child) return; worker = undefined; for (const task of pending.values()) { clearTimeout(task.timer); task.reject(new Error(tr("桌面后台已退出，已开始的分流仍有独立恢复保护。请重试。"))) } pending.clear() }
   child.on('error', failed); child.on('exit', failed)
 }
-function request<T = any>(action: DesktopAction, body?: unknown): Promise<T> {
+function request<K extends DesktopAction>(action: K, ...args: DesktopArgs<NoInfer<K>>): Promise<BackendResult<K>> {
+  const body = args[0]
   if (installingUpdate && action !== 'updates.prepare') return Promise.reject(new Error(tr('正在准备安装更新，请稍后操作。')))
   validateDesktopRequest(action, body); startBackend()
   return new Promise((resolve, reject) => {
     const id = ++sequence
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(tr("操作超时，请检查当前状态；不要重复执行恢复中的分流。"))) }, 150000)
-    pending.set(id, { action, resolve, reject, timer }); worker!.send({ id, action, body }, error => { if (error) { clearTimeout(timer); pending.delete(id); reject(new Error(tr("无法连接桌面后台。"))) } })
+    pending.set(id, { action, resolve: value => resolve(value as BackendResult<K>), reject, timer }); worker!.send({ id, action, body }, error => { if (error) { clearTimeout(timer); pending.delete(id); reject(new Error(tr("无法连接桌面后台。"))) } })
   })
 }
 async function stopBackendForUpdate() {
@@ -97,7 +104,7 @@ function updateNativeLanguage() {
 async function refreshTraySummary() {
   if (!tray) return
   try {
-    const status = await request<{ connected: boolean }>('integration.status')
+    const status = await request('integration.status')
     trayClientLabel = status.connected ? tr('本地分流入口') : tr('未连接')
     updateNativeLanguage()
   } catch { /* 托盘摘要为只读展示，失败不影响主流程。 */ }
@@ -158,16 +165,16 @@ else {
         const url = new URL(req.url)
         if (url.host !== 'app') return new Response(null, { status: 403 })
         const match = /^\/api\/icons\/image\/(cache|custom)\/([a-f0-9]{64})\.png$/.exec(url.pathname)
-        if (match) return new Response(Buffer.from(await request<string>('icons.image', { directory: match[1], hash: match[2] }), 'base64'), { headers: { 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff' } })
+        if (match) return new Response(Buffer.from(await request('icons.image', { directory: match[1], hash: match[2] }), 'base64'), { headers: { 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff' } })
         const asset = desktopAssetPath(path.join(resources, 'ui'), req.url)
         const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' }
         return new Response(await fs.readFile(asset), { headers: { 'Content-Type': mime[path.extname(asset)] ?? 'application/octet-stream', 'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'" } })
       } catch { return new Response(null, { status: 404 }) }
     })
-    ipcMain.handle('approute:request', async (event, action: unknown, body?: unknown) => {
+    ipcMain.handle('approute:request', async (event, requestedAction: unknown, input?: unknown) => {
       if (event.sender !== window?.webContents || !isTrustedDesktopSender(event.senderFrame?.url ?? '', event.senderFrame === event.sender.mainFrame)) throw new Error(tr("桌面请求来源无效。"))
-      validateDesktopRequest(action, body)
+      const { action, body } = parseDesktopMessage(requestedAction, input)
       if (installingUpdate && action !== 'updates.download-state') throw new Error(tr('正在准备安装更新，请稍后操作。'))
       if (action === 'updates.check') return updates.check((body as { channel?: unknown } | undefined)?.channel)
       if (action === 'updates.status') return request(action, { currentVersion: installedBuild.version })
@@ -223,7 +230,7 @@ else {
         return { saved: true }
       }
       if (action === 'settings.import') {
-        const result = await request<SettingsImportResult>(action, body)
+        const result = await request(action, body)
         try { language = await languageStore.read(); updateNativeLanguage() }
         catch { result.warnings.push('显示语言未能恢复，请在语言菜单重新选择。') }
         return result

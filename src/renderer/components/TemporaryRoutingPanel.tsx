@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Modal, Select, Space, Tag } from 'antd'
 import { ClockCircleOutlined } from '@ant-design/icons'
 import type { Application } from '../../shared/application'
-import type { AutomaticApplyResult, IntegrationStatus, ManagedApplication } from '../../shared/integration'
+import type { IntegrationStatus, ManagedApplication } from '../../shared/integration'
 import { temporaryDurations } from '../../shared/temporaryRouting'
 import { formatDateTime, t } from '../i18n'
 import { routeLabels } from '../types'
@@ -24,7 +24,7 @@ export function TemporaryRoutingPanel({ application, managed, status, busy, setB
     if (disabled || working || !status) return
     setWorking(true); setBusy(true); setNotice(undefined)
     try {
-      const result = await integrationRequest<AutomaticApplyResult>(ending ? 'temporary-end' : 'temporary', ending
+      const result = await integrationRequest(ending ? 'temporary-end' : 'temporary', ending
         ? { revision: status.revision, applicationId: managed!.id, id: lease!.id }
         : { revision: status.revision, application: { ...application, mode }, minutes })
       setNotice({ text: result.outcome === 'applied' ? ending ? '已结束临时分流，新连接仍需验证。' : '临时分流已应用，新连接仍需验证。' : result.message, error: result.outcome !== 'applied' })

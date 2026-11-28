@@ -4,7 +4,6 @@ import { formatDateTime, t } from '../i18n'
 import { integrationRequest } from '../hooks/useRoutingIntegration'
 import { settingsError } from '../settingsError'
 import { routeLabels } from '../types'
-import type { AutomaticApplyResult } from '../../shared/integration'
 import type { RoutingChange, RoutingHistory, RoutingHistoryItem } from '../../shared/routingHistory'
 
 const sources = { application: '手动设置', strategy: '代理策略', import: '设置导入', helper: '辅助进程补充', undo: '撤销操作', temporary: '临时分流', expiry: '结束临时分流', exceptions: '域名例外', unknown: '旧版记录' }
@@ -24,7 +23,7 @@ export function RoutingHistoryPanel({ archive = false, open, onClose, revision, 
   const sequence = useRef(0)
   async function load() {
     const request = ++sequence.current; setReading(true)
-    try { const value = await integrationRequest<RoutingHistory>('history'); if (request === sequence.current) setHistory(value) }
+    try { const value = await integrationRequest('history'); if (request === sequence.current) setHistory(value) }
     catch (error) { if (request === sequence.current) { setHistory(undefined); setNotice({ text: settingsError(error, '操作记录无法读取。'), error: true }) } }
     finally { if (request === sequence.current) setReading(false) }
   }
@@ -33,7 +32,7 @@ export function RoutingHistoryPanel({ archive = false, open, onClose, revision, 
     if (archive || !selected || !history || busy || undoing) return
     setBusy(true); setUndoing(true); setNotice(undefined)
     try {
-      const result = await integrationRequest<AutomaticApplyResult>('undo', { id: selected.id, revision: history.revision })
+      const result = await integrationRequest('undo', { id: selected.id, revision: history.revision })
       setNotice({ text: result.outcome === 'applied' ? '已撤销这次分流修改；新连接仍需验证。' : result.message, error: result.outcome !== 'applied' })
     } catch (error) { setNotice({ text: settingsError(error, '操作失败'), error: true }) }
     finally { setSelected(undefined); await onChanged().catch(() => {}); await load(); setUndoing(false); setBusy(false) }

@@ -10,6 +10,8 @@ Windows x64 的独立实验构建也可从选中应用的进程进入同一个�
 
 单仓库 TypeScript + React + Ant Design。桌面版由 Electron 窗口、受限 preload IPC 与独立 Node 后台组成；界面加载打包的本地资源。专属 HTTP 代理端口按应用配置监听。Vite 本机服务仅供开发预览。没有云后端。
 
+页面调用的操作、所需参数和返回类型定义在 [桌面 IPC 契约](../src/shared/desktopContract.ts)。主进程与 Node 后台在分派前校验消息。开发预览的分流写入复用同一校验和业务处理入口。
+
 | 目录 | 职责 |
 | --- | --- |
 | src/renderer | 真实应用列表、资料编辑和扫描、点击即应用、连接状态、自检与恢复 |

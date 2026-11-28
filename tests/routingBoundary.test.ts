@@ -43,6 +43,9 @@ test('真实写入接口必须同源且持有当前会话；拒绝伪造令牌�
   assert.equal(writes, 0)
   assert.equal((await call('recover', 'POST', valid)).code, 200)
   assert.equal(writes, 1)
-  assert.equal((await call('apply-automatic', 'POST', valid)).code, 200)
+  assert.equal((await call('apply-automatic', 'POST', valid)).code, 400)
+  assert.equal(automaticWrites, 0)
+  const input = { revision: 'current', applications: [{ id: 'music', name: 'Player', category: 'Music', source: 'manual', mode: 'direct', processes: ['Player.exe'], path: 'C:\\Apps\\Player.exe' }] }
+  assert.equal((await call('apply-automatic', 'POST', valid, JSON.stringify(input))).code, 200)
   assert.equal(automaticWrites, 1)
 })
