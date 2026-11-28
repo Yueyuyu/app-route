@@ -1,18 +1,29 @@
 import { useRef, useState } from 'react'
-import { Alert, App, Button, Checkbox, Drawer, Empty, Modal, Select, Space, Table, Tag } from 'antd'
-import { DownloadOutlined, UploadOutlined } from '@ant-design/icons'
+import { Alert, App, Button, Checkbox, Drawer, Empty, Modal, Segmented, Select, Space, Table, Tag } from 'antd'
+import { DownloadOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
 import { t, formatDateTime } from '../i18n'
 import { routeLabels } from '../types'
 import { settingsError } from '../settingsError'
+import { upstreamClientNames } from '../../shared/upstream'
+import { currentUpstreamLabel, upstreamExplanation } from '../localEndpoint'
 import { MihomoInspectorPanel } from './MihomoInspectorPanel'
 import { SettingsBackupsPanel } from './SettingsBackupsPanel'
 import { SettingsScenariosPanel } from './SettingsScenariosPanel'
 import { ImportDifferences, ImportGlobalDifferences } from './SettingsImportDetails'
+import { useTheme, type ThemePreference } from '../theme'
+import type { IntegrationStatus } from '../../shared/integration'
 import type { ImportRow, SettingsImportResult, SettingsPreview } from '../../shared/settings'
 
-interface Props { busy: boolean; setBusy: (value: boolean) => void; onImported: () => Promise<void> }
-export function SettingsPage({ busy, setBusy, onImported }: Props) {
+interface Props {
+  status?: IntegrationStatus
+  onRefreshStatus?: () => Promise<unknown>
+  busy: boolean
+  setBusy: (value: boolean) => void
+  onImported: () => Promise<void>
+}
+export function SettingsPage({ status, onRefreshStatus, busy, setBusy, onImported }: Props) {
   const { message, modal } = App.useApp()
+  const { preference: themePreference, setPreference: setThemePreference } = useTheme()
   const [preview, setPreview] = useState<SettingsPreview>()
   const [keys, setKeys] = useState<string[]>([])
   const [restoreStrategy, setRestoreStrategy] = useState(false), [restoreLanguage, setRestoreLanguage] = useState(false)
@@ -20,6 +31,8 @@ export function SettingsPage({ busy, setBusy, onImported }: Props) {
   const [backupRevision, setBackupRevision] = useState(0)
   const [binding, setBinding] = useState<ImportRow>(), [candidate, setCandidate] = useState<string>()
   const [bindingError, setBindingError] = useState('')
+  const [refreshingClients, setRefreshingClients] = useState(false)
+  const local = status?.localRouting
   const previewClose = useRef<HTMLButtonElement>(null)
   function showPreview(value: SettingsPreview) {
     setPreview(value); setRestoreStrategy(false); setRestoreLanguage(false)
@@ -72,6 +85,11 @@ export function SettingsPage({ busy, setBusy, onImported }: Props) {
   function confirmRouting() {
     modal.confirm({ title: t('应用所选分流设置？'), content: <><p>{t('仅修改勾选应用的联网方式，未勾选应用保持原样。失败时沿用现有恢复保护。')}</p>{preview?.rows.some(row => keys.includes(row.key) && row.replacingPath) && <p>{t('重绑会替换所选应用的旧路径规则；辅助进程重新识别。')}</p>}{restoreStrategy && <p>{t('恢复代理策略还会更新当前 {0} 个代理应用的跟随组。', [preview?.affectedProxyCount ?? 0])}</p>}</>, okText: t('导入并应用'), cancelText: t('取消'), onOk: () => importSettings(true) })
   }
+  async function refreshClients() {
+    if (!onRefreshStatus || refreshingClients) return
+    setRefreshingClients(true)
+    try { await onRefreshStatus() } finally { setRefreshingClients(false) }
+  }
   const columns = [
     { title: t('应用'), dataIndex: 'name', render: (_: unknown, row: ImportRow) => <div><strong>{row.name}</strong><div className="settings-path" title={row.path}>{row.path ?? t('缺少程序路径')}</div></div> },
     { title: t('当前'), width: 115, render: (_: unknown, row: ImportRow) => t(routeLabels[row.currentMode]) },
@@ -82,11 +100,65 @@ export function SettingsPage({ busy, setBusy, onImported }: Props) {
       {row.replacingPath && <div className="secondary-copy">{t('应用后替换失效路径')}</div>}
     </> },
   ]
+  const clients = status?.clients ?? []
   return <section className="page-section settings-page">
-    <header className="page-heading"><div><h1>{t('设置与备份')}</h1><p>{t('导入前先预览，已有设置由你决定是否替换。')}</p></div></header>
+    <header className="page-heading"><div><h1>{t('设置与备份')}</h1><p>{t('多客户端自动识别、外观主题与设置备份迁移。')}</p></div></header>
+
+    {/* 外观主题设置卡片（桌面与浏览器预览均可用） */}
+    <div className="settings-transfer-card">
+      <div><h2>{t('外观主题')}</h2><p>{t('切换浅色、深色或跟随系统外观，仅影响界面显示。')}</p></div>
+      <Segmented<ThemePreference>
+        aria-label={t('外观主题')}
+        value={themePreference}
+        onChange={setThemePreference}
+        options={[
+          { value: 'light', label: t('浅色') },
+          { value: 'dark', label: t('深色') },
+          { value: 'system', label: t('跟随系统') },
+        ]}
+      />
+    </div>
+
+    {/* 多代理客户端自动识别卡片 */}
+    <div className="client-discovery-card">
+      <div className="client-discovery-header">
+        <div>
+          <h2>{t('多代理客户端自动识别')}</h2>
+          <p>{t(local ? upstreamExplanation : '自动探测本机运行中的 Clash Party、FlClash 与 Clash Verge Rev。')}</p>
+        </div>
+        <Button size="small" icon={<ReloadOutlined />} loading={refreshingClients} onClick={() => void refreshClients()}>{t('重新检测')}</Button>
+      </div>
+      <div className="client-discovery-list">
+        {local ? <>
+          <p className="secondary-copy">{currentUpstreamLabel(local)}</p>
+          {local.upstream?.candidates.map(id => <div key={id} className={'client-row' + (id === local.upstream?.client ? ' is-active' : '')}>
+            <div className="client-row-info"><i className={'connection-dot ' + (id === local.upstream?.client ? 'connected' : 'inspect')} /><strong>{t(upstreamClientNames[id])}</strong></div>
+            <span className={'status-chip ' + (id === local.upstream?.client ? 'direct' : 'neutral')}>{t(id === local.upstream?.client ? '已识别上游' : '已检测到运行中')}</span>
+          </div>)}
+        </> : clients.length ? clients.map(client => {
+          const isActive = status?.activeClient?.id === client.id
+          const badgeLabel = client.routingSupport === 'full' ? t('完整分流已连接')
+            : client.routingSupport === 'inspect-only' ? t('已识别 · 控制接口可读')
+            : client.routingSupport === 'needs-controller' ? t('已识别 · 需开启控制端口')
+            : client.installed ? t('已安装 · 未运行') : t('未检测到')
+          const badgeClass = client.routingSupport === 'full' ? 'direct' : client.running ? 'accent' : 'neutral'
+          return <div key={client.id} className={`client-row${isActive ? ' is-active' : ''}`}>
+            <div className="client-row-info">
+              <i className={`connection-dot ${client.routingSupport === 'full' ? 'connected' : client.running ? 'inspect' : ''}`} />
+              <div>
+                <strong>{client.name}{client.version ? ` · ${client.version}` : ''}</strong>
+                <span>{t(client.note)}</span>
+              </div>
+            </div>
+            <span className={`status-chip ${badgeClass}`}>{badgeLabel}</span>
+          </div>
+        }) : <p className="secondary-copy">{t('点击“重新检测”扫描本机代理客户端状态。')}</p>}
+      </div>
+    </div>
+
     {!window.appRoute ? <Empty description={t('请在桌面应用中管理设置与备份。')} /> : <>
       {notice && <Alert showIcon type={notice.error ? 'warning' : 'success'} title={notice.warnings?.length ? notice.warnings.map(item => t(item)).join(' ') : t(notice.text)} closable onClose={() => setNotice(undefined)} />}
-      <div className="settings-transfer-card"><div><h2>{t('迁移设置')}</h2><p>{t('保存应用选择、收藏、语言和代理策略。文件包含本机程序路径，请妥善保管。')}</p></div>
+      <div className="settings-transfer-card"><div><h2>{t('迁移设置')}</h2><p>{t(local ? '保存应用选择、收藏和语言。文件包含本机程序路径，请妥善保管。' : '保存应用选择、收藏、语言和代理策略。文件包含本机程序路径，请妥善保管。')}</p></div>
         <Space><Button icon={<DownloadOutlined />} disabled={busy} onClick={() => void exportSettings()}>{t('导出设置')}</Button><Button type="primary" icon={<UploadOutlined />} disabled={busy} onClick={() => void pick()}>{t('导入设置')}</Button></Space>
       </div>
       <SettingsScenariosPanel busy={busy} setBusy={setBusy} onPreview={showPreview} />
@@ -105,7 +177,7 @@ export function SettingsPage({ busy, setBusy, onImported }: Props) {
         <ImportGlobalDifferences preview={preview} />
         <div className="settings-import-options">
           <p>{t('代理应用默认跟随当前组：{0}', [preview.currentGroup ?? t('尚未选择代理组')])}</p>
-          {preview.proxyStrategy && <Checkbox checked={restoreStrategy} disabled={busy} onChange={event => setRestoreStrategy(event.target.checked)}>{t('同时恢复文件中的代理策略')}</Checkbox>}
+          {!status?.localRouting && preview.proxyStrategy && <Checkbox checked={restoreStrategy} disabled={busy} onChange={event => setRestoreStrategy(event.target.checked)}>{t('同时恢复文件中的代理策略')}</Checkbox>}
           {restoreStrategy && <p className="secondary-copy">{t('恢复代理策略还会更新当前 {0} 个代理应用的跟随组。', [preview.affectedProxyCount])}</p>}
           {preview.language && <Checkbox checked={restoreLanguage} disabled={busy} onChange={event => setRestoreLanguage(event.target.checked)}>{t('同时恢复显示语言：{0}', [preview.language])}</Checkbox>}
           <p className="secondary-copy">{t('导入前自动备份。不导入订阅、系统代理或旧的连接验证结果。')}</p>

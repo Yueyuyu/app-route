@@ -4,6 +4,7 @@ import type { IntegrationStatus } from '../../shared/integration'
 import type { NetworkDiagnostics } from '../hooks/useNetworkDiagnostics'
 import { DiagnosticReportTime } from './DiagnosticReportTime'
 import { integrationRequest } from '../hooks/useRoutingIntegration'
+import { settingsError } from '../settingsError'
 import { formatTime, outletLabel, t } from '../i18n'
 import { strategyLabels } from '../../shared/proxyStrategy'
 
@@ -20,19 +21,19 @@ export function ConnectionInspector({ status, error, diagnostics, tab, setTab, r
       const preview = await integrationRequest<{ fingerprint: string; applications: { name: string; mode: string; processCount: number }[] }>('repair-preview', {})
       modal.confirm({ title: t('恢复对应管理记录'), width: 560, okText: t('核对无误，恢复记录'), cancelText: t('取消'),
         content: <><p>{t('仅补回下面的管理记录，不重载或改写当前分流。损坏原文保留在本机备份。')}</p><div style={{ maxHeight: 320, overflow: 'auto' }}>{preview.applications.map((app, index) => <p key={index}>{app.name} · {app.mode === 'proxy' ? t('跟随代理组') : t('直接联网')} · {t('{0} 个进程', [app.processCount])}</p>)}</div></>,
-        onOk: async () => { try { await integrationRequest('repair-records', { fingerprint: preview.fingerprint }); await refresh(); void message.success(t('管理记录已恢复')) } catch (error) { void message.error(t(error instanceof Error ? error.message : '操作失败')); throw error } } })
-    } catch (error) { void message.error(t(error instanceof Error ? error.message : '操作失败')) }
+        onOk: async () => { try { await integrationRequest('repair-records', { fingerprint: preview.fingerprint }); await refresh(); void message.success(t('管理记录已恢复')) } catch (error) { void message.error(t(settingsError(error, '操作失败'))); throw error } } })
+    } catch (error) { void message.error(t(settingsError(error, '操作失败'))) }
     finally { setRepairing(false) }
   }
   async function exportReport() {
     setExporting(true)
     try { const result = await integrationRequest<{ saved: boolean }>('diagnostics-export', {}); if (result.saved) void message.success(t('诊断文件已保存')) }
-    catch (error) { void message.error(t(error instanceof Error ? error.message : '操作失败')) }
+    catch (error) { void message.error(t(settingsError(error, '操作失败'))) }
     finally { setExporting(false) }
   }
   return <Tabs activeKey={tab} onChange={setTab} items={[
     { key: 'overview', label: t('连接概况'), children: <>
-      <div className="connection-hero"><span className="eyebrow">Clash Party</span><h2>{status?.connected ? t('已连接') : t('未连接')}<Tag color={status?.connected ? 'success' : 'default'}>{status?.connected ? t('控制接口正常') : t('等待连接')}</Tag></h2><p>{t('连接状态来自内核控制接口；不代表所有节点都可用。')}</p></div>
+      <div className="connection-hero"><span className="eyebrow">{status?.activeClient?.name ?? 'Clash Party'}</span><h2>{status?.connected ? t('已连接') : t('未连接')}<Tag color={status?.connected ? 'success' : 'default'}>{status?.connected ? t('控制接口正常') : t('等待连接')}</Tag></h2><p>{t('连接状态来自内核控制接口；不代表所有节点都可用。')}</p></div>
       <div className="connection-node"><span className="eyebrow">{t('当前节点')}</span><strong>{status?.connected ? status.proxyGroup ? outletLabel(outlet) : t('尚未选择代理组') : t('等待连接')}</strong><span>{status?.proxyGroup ?? '—'}</span></div>
       {error && <Alert type="error" showIcon title={t(error)} />}
       <Collapse items={[{ key: 'technical', label: t('连接参数'), children: <Descriptions column={1} size="small" items={[

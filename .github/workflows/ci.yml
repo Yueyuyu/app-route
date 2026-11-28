@@ -66,6 +66,9 @@ jobs:
       - name: 桌面交互与四语检查（不生成安装器）
         if: needs.scope.outputs.ui == 'true'
         run: npm run check:i18n
+      - name: 独立入口桌面验收（真实后台与隔离上游）
+        if: needs.scope.outputs.ui == 'true'
+        run: node scripts/verify-local-routing-desktop.mjs
       - name: 设置导入桌面验收（隔离数据）
         if: needs.scope.outputs.ui == 'true'
         run: node scripts/verify-settings-ui.mjs

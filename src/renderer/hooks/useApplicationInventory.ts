@@ -3,6 +3,7 @@ import type { ApplicationIconState } from '../../shared/applicationIcon'
 import type { Application, ApplicationScanResult } from '../../shared/application'
 import type { InventoryPreferences, RunningApplicationProcess } from '../../shared/desktop'
 import { inferCategory } from '../types'
+import { settingsError } from '../settingsError'
 import { migrateInventory } from '../../core/applicationInventory'
 import { applicationKey, mergeScannedApplications } from '../../core/applicationViews'
 
@@ -68,7 +69,7 @@ export function useApplicationInventory() {
           return mergeScannedApplications(current, scanned)
         })
         setScannedAt(result.scannedAt)
-      } catch (e) { setError(e instanceof Error ? e.message : '读取本机应用失败，已保留缓存列表') }
+      } catch (e) { setError(settingsError(e, '读取本机应用失败，已保留缓存列表')) }
       finally { setLoading(false); pending.current = undefined }
     })()
     return pending.current

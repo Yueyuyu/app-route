@@ -4,6 +4,7 @@ import type { Application, RouteMode } from '../../shared/application.ts'
 import { RoutingQueue, type PendingRoute } from '../../core/routingQueue.ts'
 import type { ProxyStrategy } from '../../shared/proxyStrategy.ts'
 import { SingleFlight, startStatusPolling } from '../../core/statusRefresh.ts'
+import { settingsError } from '../settingsError'
 
 let token: string | undefined
 export async function integrationRequest<T>(action: string, body?: unknown): Promise<T> {
@@ -43,7 +44,7 @@ export function useRoutingIntegration() {
       return currentStatus.current
     } catch (error) {
       if (sequence === requestSequence.current) {
-        setError(error instanceof Error ? error.message : '连接失败')
+        setError(settingsError(error, '连接失败'))
         currentStatus.current = undefined
         // 保留最后一次设置记录，但接口失联后不能继续显示绿色连接或允许应用。
         setStatus(previous => previous ? { ...previous, connected: false } : undefined)
