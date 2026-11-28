@@ -82,8 +82,19 @@ p { line-height: 1.75; }
 .workspace-footer { padding: 12px 28px; color: #b34d2e; font-size: 12px; }
 
 /* 一体组合标志保留笔画连接，白底通过叠底融入浅色导航。 */
-.brand { display: flex; align-items: center; justify-content: center; min-height: 52px; }
-.brand-lockup { display: block; width: 100%; max-width: 184px; height: auto; aspect-ratio: 1971 / 494; overflow: hidden; mix-blend-mode: multiply; }
+:root {
+  --bg-card: #ffffff;
+  --card-shadow: 0 2px 10px rgba(15, 23, 42, 0.03), 0 1px 2px rgba(15, 23, 42, 0.02);
+  --border-subtle: rgba(15, 23, 42, 0.06);
+  --text-primary: #1e293b;
+  --text-secondary: #64748b;
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; }
+.brand-compact { justify-content: center; flex: 0 0 auto; }
+.brand-mark-badge { width: 34px; height: 34px; border-radius: 11px; background: var(--bg-card); box-shadow: var(--card-shadow); border: 1px solid var(--border-subtle); display: grid; place-items: center; flex-shrink: 0; }
+.brand-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+.brand-title { font-size: 15px; font-weight: 750; line-height: 1.15; letter-spacing: -0.3px; color: var(--text-primary); }
+.brand-badge { font-size: 10.5px; font-weight: 500; line-height: 1.2; color: var(--text-secondary); white-space: nowrap; }
 .navigation-drawer .brand { justify-content: flex-start; }
 .navigation-drawer .brand-lockup { max-width: 184px; }
 .navigation-drawer .ant-drawer-container { background: #f6f8fc; }
