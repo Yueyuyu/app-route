@@ -5,6 +5,10 @@
 
 [下载](#下载) · [快速上手](docs/guide/zh-CN/quickstart.md) · [文档站](https://yueyuyu.github.io/app-route/) · [常见问题](docs/guide/zh-CN/faq.md) · [报告问题](https://github.com/Yueyuyu/app-route/issues/new/choose)
 
+**Windows x64 独立实验构建提供按应用分流，微信和 QQ 音乐实机验证待完成。** 在微信或 QQ 音乐旁选择“直接联网”或“使用上游”。首次启用内置组件时完成一次 Windows 管理员确认，之后可以在列表里切换。AppRoute 会自动识别 FlClash 或 Clash 的数据端口。[接入步骤](docs/guide/zh-CN/quickstart.md)
+
+下列下载与截图对应已发布的旧版 0.2.0-preview.2。该版的工作方式如下。
+
 AppRoute 扫描本机应用，让你选择**按 Clash 规则、直接联网或跟随代理组**，并查看规则与新连接的验证状态。它配合已有的 **Clash Party / Mihomo** 使用，不提供代理节点或订阅。
 
 > **Windows 预览版 · macOS 实验性版本。** 尚无发布者签名、Apple 公证或自动更新；Mac 真实分流与恢复仍待实机验证。[支持范围与已知限制](docs/guide/zh-CN/install.md#支持范围)

@@ -1,5 +1,18 @@
 # First steps
 
+## Current source build
+
+In the separate Windows x64 process-routing experimental build, start your proxy client and select Direct or Use upstream in the app list. Approve the bundled component when Windows asks. Refresh the app or start playback. App details shows the verified process, route and time. Existing manual endpoints can be switched using Enable app routing.
+
+### Manual HTTP endpoints and other platforms
+
+Start FlClash or Clash. The home page shows the detected client and port. With several clients running, AppRoute follows the system proxy. If the choice is ambiguous, select a client by name in Endpoint settings. If you previously entered a fixed port, switch to automatic detection there. Choose Direct or Use upstream for the app, click its name and copy the address into its own HTTP proxy setting. This address stays the same when switching clients. Start a new connection. Traffic forwarded confirms activity on this port. Other apps keep their settings. Restore each connected app’s original proxy before quitting or disabling endpoints.
+
+**No traffic forwarded yet** means the routing choice is saved, but the endpoint has not forwarded traffic. Select **Connection instructions** to see its address. An app without its own HTTP proxy setting cannot be routed by selecting a mode here alone.
+
+## Published 0.2.0-preview.2
+
+
 Goal: configure one app and distinguish a loaded rule from a verified connection.
 
 ## Steps
@@ -27,7 +40,7 @@ The first persistent override registration may require fully quitting and reopen
 
 If no connection is observed, see [FAQ](faq.md). For network problems, use [recovery](maintenance.md#recovery).
 
-## Per-app checks and options (source development version)
+## Per-app checks in the historical client adapter
 
 These features are not included in the published 0.2.0-preview.2 installer.
 

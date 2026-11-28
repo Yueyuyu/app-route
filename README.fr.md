@@ -5,6 +5,10 @@
 
 [Téléchargement](#téléchargement) · [Premiers pas](docs/guide/fr/quickstart.md) · [Documentation](https://yueyuyu.github.io/app-route/fr/) · [FAQ](docs/guide/fr/faq.md) · [Signaler un problème](https://github.com/Yueyuyu/app-route/issues/new/choose)
 
+**Une version expérimentale Windows x64 propose le routage par application. Les essais réels de WeChat et QQ Music restent à faire.** Choisissez Direct ou Utiliser l’amont pour WeChat ou QQ Music, puis autorisez le composant intégré lors de sa première activation. AppRoute détecte le port actif de FlClash ou Clash. [Procédure](docs/guide/fr/quickstart.md)
+
+Les téléchargements et captures ci-dessous concernent la version publiée 0.2.0-preview.2.
+
 AppRoute détecte les applications et permet de choisir **Règles Clash, Connexion directe ou Suivre le groupe**, en distinguant les règles chargées des nouvelles connexions vérifiées. Il utilise votre installation existante de **Clash Party / Mihomo** et ne fournit ni nœuds ni abonnements.
 
 > **Préversion Windows · version macOS expérimentale.** Sans signature d’éditeur, notarisation Apple ni mise à jour automatique. Le routage et la restauration sur un vrai Mac restent à vérifier. [Compatibilité et limites](docs/guide/fr/install.md#support)
