@@ -357,8 +357,8 @@ export class LocalRoutingService {
       try {
         await checkUpstreamConnection(upstream.port)
         ok = true
-        detail = '上游已接受到 github.com:443 的连接。'
-      } catch { detail = '上游未能建立到 github.com:443 的连接。' }
+        detail = '已通过上游验证 github.com:443 的 TLS 连接。'
+      } catch { detail = '通过上游验证 github.com:443 的 TLS 连接失败。' }
     }
     checks.push({ name: '上游连接测试', ok, detail })
     return checks

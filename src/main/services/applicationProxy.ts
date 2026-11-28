@@ -1,6 +1,8 @@
 import http from 'node:http'
 import net from 'node:net'
 import dns from 'node:dns'
+import tls from 'node:tls'
+import { once } from 'node:events'
 import type { Duplex } from 'node:stream'
 
 export interface ApplicationOutlet { mode: 'direct' | 'proxy'; upstream?: number; generation?: string }
@@ -59,8 +61,15 @@ function openUpstream(target: Target, upstream: number, signal: AbortSignal): Pr
 
 /** 复用应用实际使用的 CONNECT 握手；不经过应用入口，不产生应用验证记录。 */
 export async function checkUpstreamConnection(port: number) {
-  const socket = await openUpstream(targetFor('github.com:443', true), port, AbortSignal.timeout(4000))
-  socket.destroy()
+  const signal = AbortSignal.timeout(5000)
+  const target = targetFor('github.com:443', true)
+  const socket = await openUpstream(target, port, signal)
+  // 部分上游会提前回应 200。目标通过 TLS 证书验证后才能证明隧道可用。
+  try {
+    const peer = tls.connect({ socket, servername: target.host, rejectUnauthorized: true })
+    try { await once(peer, 'secureConnect', { signal }) }
+    finally { peer.destroy() }
+  } finally { socket.destroy() }
 }
 
 export async function listenForApplication(port: number, outlet: (host: string) => ApplicationOutlet | undefined | Promise<ApplicationOutlet | undefined>,

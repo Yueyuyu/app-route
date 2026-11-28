@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
+import tls from 'node:tls'
+import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { once } from 'node:events'
@@ -46,20 +48,44 @@ test('网络自检通过真实上游握手区分未发现、拒绝连接与可�
   assert.equal((await service.diagnose()).length, 1)
   const proxy = await service.applyAutomatically({ revision: direct.status.revision, applications: [{ ...player, mode: 'proxy' }] })
   assert.equal((await service.diagnose()).find(check => check.name === '上游连接测试')?.ok, false)
-  let accept = false
+  // 仅在本测试进程信任现场生成的证书，证书和私钥随临时目录删除。
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'route-tls-'))
+  t.after(() => fs.rm(temporary, { recursive: true, force: true }))
+  const openssl = process.platform === 'win32'
+    ? path.resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '../../../usr/bin/openssl.exe') : 'openssl'
+  await fs.writeFile(path.join(temporary, 'tls.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=github.com\n[ext]\nsubjectAltName=DNS:github.com\nbasicConstraints=CA:TRUE\n')
+  execFileSync(openssl, ['req','-new','-x509','-newkey','rsa:2048','-nodes','-days','1','-config','tls.cnf','-keyout','key.pem','-out','cert.pem'], { cwd: temporary, windowsHide: true, stdio: 'ignore' })
+  const cert = await fs.readFile(path.join(temporary, 'cert.pem'), 'utf8')
+  const roots = tls.getCACertificates('default')
+  tls.setDefaultCACertificates([...roots, cert])
+  t.after(() => tls.setDefaultCACertificates(roots))
+  const origin = tls.createServer({ cert, key: await fs.readFile(path.join(temporary, 'key.pem')) }, peer => peer.end())
+  const originPort = await listen(origin)
+  t.after(() => { origin.close() })
+  let reply: 'refuse' | 'empty' | 'forward' = 'refuse'
   const targets: string[] = []
   const upstream = http.createServer()
-  upstream.on('connect', (req, socket) => {
+  upstream.on('connect', (req, socket, head) => {
     targets.push(req.url!)
-    socket.end(accept ? 'HTTP/1.1 200 OK\r\n\r\n' : 'HTTP/1.1 503 Unavailable\r\n\r\n')
+    if (reply === 'refuse') { socket.end('HTTP/1.1 503 Unavailable\r\n\r\n'); return }
+    if (reply === 'empty') { socket.end('HTTP/1.1 200 OK\r\n\r\n'); return }
+    const peer = net.connect(originPort, '127.0.0.1', () => {
+      socket.write('HTTP/1.1 200 OK\r\n\r\n')
+      if (head.length) peer.write(head)
+      socket.pipe(peer); peer.pipe(socket)
+    })
+    peer.on('error', () => socket.destroy()); socket.on('error', () => peer.destroy())
+    socket.once('close', () => peer.destroy())
   })
   const port = await listen(upstream)
   t.after(() => { upstream.close() })
   await service.setUpstream({ revision: proxy.status.revision, mode: 'manual', port })
   assert.equal((await service.diagnose()).at(-1)?.ok, false)
-  accept = true
+  reply = 'empty'
+  assert.equal((await service.diagnose()).at(-1)?.ok, false, 'accepting CONNECT without a TLS peer is not connectivity')
+  reply = 'forward'
   assert.equal((await service.diagnose()).at(-1)?.ok, true)
-  assert.deepEqual(targets, ['github.com:443', 'github.com:443'])
+  assert.deepEqual(targets, Array(3).fill('github.com:443'))
   assert.equal((await service.status()).localRouting?.entries[0].lastForwardedAt, undefined)
 })
 test('同一个应用入口实际转发直连 HTTP、固定上游 HTTP/CONNECT；上游停机不直连', async t => {
