@@ -8,8 +8,9 @@ export function changedUpgradeSettings(before: SettingsSnapshot, current: Settin
   let changed = 0
   for (const app of before.applications) {
     const found = app.path ? currentApps.get(processPathKey(app.path)) : undefined
-    if (!found || JSON.stringify(settingsFields(found)) !== JSON.stringify(settingsFields(app))) changed++
+    if (!found || (app.localPort !== undefined && app.localPort !== found.localPort) || JSON.stringify(settingsFields(found)) !== JSON.stringify(settingsFields(app))) changed++
   }
+  if (before.localUpstream && (before.localUpstream.mode !== current.localUpstream?.mode || before.localUpstream.port !== current.localUpstream?.port)) changed++
   if (JSON.stringify(current.proxyStrategy) !== JSON.stringify(before.proxyStrategy)) changed++
   if ((current.missingTargetAction ?? 'original') !== (before.missingTargetAction ?? 'original')) changed++
   if ((current.language ?? 'system') !== (before.language ?? 'system')) changed++

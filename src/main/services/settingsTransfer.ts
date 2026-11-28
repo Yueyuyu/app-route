@@ -11,17 +11,26 @@ import { atomicWrite, digest, readOptional, withLock } from '../storage/localSta
 import { InventoryPreferencesStore, cleanInventoryPreferences } from './inventoryPreferences.ts'
 import { LanguagePreferencesStore } from '../desktop/languagePreferences.ts'
 import { SettingsBackupStore } from './settingsBackups.ts'
-import type { RoutingService } from './routingService.ts'
+import type { RoutingService, RoutingState } from './routingService.ts'
+import type { UpstreamPreference } from '../../shared/upstream.ts'
+import type { DomainException } from '../../shared/domainExceptions.ts'
 import type { Application } from '../../shared/application.ts'
 import type { ManagedApplication } from '../../shared/integration.ts'
 import type { SettingsApplication, SettingsBindingRequest, SettingsImportRequest, SettingsImportResult, SettingsPreview, SettingsSnapshot } from '../../shared/settings.ts'
+
+export interface ImportedRoutingOptions { exceptions?: Map<string, DomainException[]>; ports?: Map<string, number>; upstream?: UpstreamPreference }
+type TransferState = Omit<RoutingState, 'managed'> & { managed: (ManagedApplication & { port?: number })[]; localUpstream?: UpstreamPreference }
+type TransferRouting = Pick<RoutingService, 'root' | 'statePath' | 'status'> & {
+  state(): Promise<TransferState>
+  applyAutomatically(request: Parameters<RoutingService['applyAutomatically']>[0], source: 'import', options: ImportedRoutingOptions): ReturnType<RoutingService['applyAutomatically']>
+}
 
 interface ImportSession { snapshot: SettingsSnapshot; fingerprint: string; expires: number; applications: Map<string, Application>; preview: SettingsPreview; candidates: Map<string, Application>; bindings: Map<string, string>; replacements: Map<string, ManagedApplication> }
 export class SettingsTransferService {
   readonly inventory: InventoryPreferencesStore
   readonly language: LanguagePreferencesStore
   readonly backups: SettingsBackupStore
-  readonly routing: Pick<RoutingService, 'root' | 'statePath' | 'state' | 'status' | 'applyAutomatically'>
+  readonly routing: TransferRouting
   readonly scan: () => Promise<Application[]>
   readonly available: (file: string) => Promise<boolean>
   private session?: ImportSession
@@ -43,10 +52,10 @@ export class SettingsTransferService {
       const primary = app.processPaths?.[0]
       if (!primary) continue // 旧进程名规则不能在其他电脑猜测为同名程序。
       const key = processPathKey(primary), previous = applications.get(key)
-      applications.set(key, { name: previous?.name ?? app.name, path: primary, category: previous?.category ?? '其他应用', mode: app.mode, domainExceptions: validateDomainExceptions(app.domainExceptions ?? []), favorite: previous?.favorite ?? false })
+      applications.set(key, { name: previous?.name ?? app.name, path: primary, category: previous?.category ?? '其他应用', mode: app.mode, localPort: app.port, domainExceptions: validateDomainExceptions(app.domainExceptions ?? []), favorite: previous?.favorite ?? false })
     }
     if (before !== await this.fingerprint()) throw new Error('设置已变化，请重新预览。')
-    return parseSettingsSnapshot({ app: 'AppRoute', kind: 'approute-settings', version: 1, createdAt: new Date().toISOString(), applications: [...applications.values()], language,
+    return parseSettingsSnapshot({ app: 'AppRoute', kind: 'approute-settings', version: 1, createdAt: new Date().toISOString(), applications: [...applications.values()], language, localUpstream: state.localUpstream,
       proxyStrategy: state.proxyStrategy ?? (state.proxyGroup ? { mode: 'existing', group: state.proxyGroup } : undefined), missingTargetAction: state.missingTargetAction })
   }
   async previewText(text: unknown) { return this.preview(parseSettingsText(text)) }
@@ -92,10 +101,11 @@ export class SettingsTransferService {
       return { ...item, key, currentMode, configured: Boolean(configured || old), available: !reason,
         ...(replacing ? { replacingPath: replacing.processPaths![0] } : {}),
         localPath: found?.path, manualBinding: Boolean(binding), canBind: Boolean(binding) || reason === '本机未找到对应路径，请先扫描或添加应用。',
-        differences: found && !reason ? [...settingsDifferences({ name: found.name, category: found.category || '其他应用', mode: currentMode, domainExceptions: validateDomainExceptions((replacing ?? configured ?? old)?.domainExceptions ?? []), favorite: inventory.favorites.includes(processPathKey(found.path!)) }, item, snapshot.scope), ...(replacing ? [{ field: 'path' as const, before: replacing.processPaths![0], after: found.path! }] : [])] : [], ...(reason ? { reason } : {}) }
+        differences: found && !reason ? [...settingsDifferences({ name: found.name, category: found.category || '其他应用', mode: currentMode, localPort: (configured ?? old)?.port, domainExceptions: validateDomainExceptions((replacing ?? configured ?? old)?.domainExceptions ?? []), favorite: inventory.favorites.includes(processPathKey(found.path!)) }, item, snapshot.scope), ...(replacing ? [{ field: 'path' as const, before: replacing.processPaths![0], after: found.path! }] : [])] : [], ...(reason ? { reason } : {}) }
     }))
     if (before !== await this.fingerprint()) throw new Error('设置已变化，请重新预览。')
     const preview: SettingsPreview = { token: randomUUID(), createdAt: snapshot.createdAt, rows, language: snapshot.language, proxyStrategy: snapshot.proxyStrategy, currentGroup: state.proxyGroup, affectedProxyCount: state.managed.filter(app => app.mode === 'proxy' || app.domainExceptions?.some(item => item.mode === 'proxy')).length,
+      localUpstream: state.localUpstream && snapshot.localUpstream, currentUpstream: state.localUpstream,
       currentLanguage, currentStrategy: state.proxyStrategy ?? (state.proxyGroup ? { mode: 'existing', group: state.proxyGroup } : undefined),
       candidates: [...candidates].map(([key, app]) => ({ key, name: app.name, path: app.path! })).sort((a, b) => a.name.localeCompare(b.name)) }
     this.session = { snapshot, fingerprint: before, expires: Date.now() + 10 * 60_000, applications, preview, candidates, bindings, replacements }
@@ -123,7 +133,8 @@ export class SettingsTransferService {
       if (!request || !session || request.token !== session.preview.token || session.expires < Date.now()) throw new Error('导入预览已过期，请重新选择文件。')
       if (!Array.isArray(request.keys) || request.keys.length > 100 || new Set(request.keys).size !== request.keys.length || request.keys.some(key => !session.applications.has(key)) ||
           [request.applyRouting, request.restoreStrategy, request.restoreLanguage].some(value => typeof value !== 'boolean') || (request.restoreStrategy && !request.applyRouting) ||
-          (!request.keys.length && !request.restoreLanguage && !request.restoreStrategy)) throw new Error('请选择有效的导入项目，一次最多 100 个应用。')
+          (request.restoreUpstream !== undefined && typeof request.restoreUpstream !== 'boolean') || (request.restoreUpstream && (!request.applyRouting || !session.preview.localUpstream)) ||
+          (!request.keys.length && !request.restoreLanguage && !request.restoreStrategy && !request.restoreUpstream)) throw new Error('请选择有效的导入项目，一次最多 100 个应用。')
       if (session.fingerprint !== await this.fingerprint()) throw new Error('设置已变化，请重新预览。')
       if (request.restoreStrategy && !session.snapshot.proxyStrategy) throw new Error('文件中没有可恢复的代理策略。')
       if (request.restoreLanguage && !session.snapshot.language) throw new Error('文件中没有可恢复的显示语言。')
@@ -158,13 +169,16 @@ export class SettingsTransferService {
       const backupId = await this.backups.create(before, 'before-import')
       let routingApplied = false
       const warnings: string[] = []
-      if (request.applyRouting && (selected.length || request.restoreStrategy)) {
+      if (request.applyRouting && (selected.length || request.restoreStrategy || request.restoreUpstream)) {
         const strategy = request.restoreStrategy ? session.snapshot.proxyStrategy : undefined
         const target = strategy ? strategy.mode === 'existing' ? strategy.group : strategyOwnership.name : state.proxyGroup
         const migrated = strategy ? state.managed.filter(app => (app.mode === 'proxy' || app.domainExceptions?.some(item => item.mode === 'proxy')) && !selected.some(item => item.id === app.id)).map(app => ({ ...app, path: app.processPaths?.[0], source: 'manual' as const, category: '已管理应用' })) : []
         if (selected.length + migrated.length > 100) throw new Error('同时应用的项目超过 100 个，请分批导入或单独恢复代理策略。')
         const result = await this.routing.applyAutomatically({ applications: [...selected, ...migrated], revision: state.revision, target,
-          ...(strategy ? { proxyStrategy: strategy, proxyGroup: target, missingTargetAction: session.snapshot.missingTargetAction ?? state.missingTargetAction } : {}) }, 'import', { exceptions: new Map(request.keys.flatMap((key, index) => { const rows = session.snapshot.applications[Number(key)].domainExceptions; return rows === undefined ? [] : [[selected[index].id, rows]] })) })
+          ...(strategy ? { proxyStrategy: strategy, proxyGroup: target, missingTargetAction: session.snapshot.missingTargetAction ?? state.missingTargetAction } : {}) }, 'import', {
+          upstream: request.restoreUpstream ? session.preview.localUpstream : undefined,
+          ports: new Map(request.keys.flatMap((key, i) => { const port = session.snapshot.applications[Number(key)].localPort; return port === undefined ? [] : [[selected[i].id, port]] })),
+          exceptions: new Map(request.keys.flatMap((key, index) => { const rows = session.snapshot.applications[Number(key)].domainExceptions; return rows === undefined ? [] : [[selected[index].id, rows]] })) })
         if (result.outcome !== 'applied') throw new Error(result.message)
         routingApplied = true
       }

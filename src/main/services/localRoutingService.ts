@@ -6,7 +6,7 @@ import { bindDomainExceptions, matchingDomainException } from '../../core/domain
 import { processBasename, processPathKey } from '../../shared/applicationIdentity.ts'
 import type { Application } from '../../shared/application.ts'
 import type { ApplyRequest, AutomaticApplyResult, DiagnosticCheck, IntegrationStatus, ManagedApplication } from '../../shared/integration.ts'
-import type { RoutingState } from './routingService.ts'
+import type { ImportedRoutingOptions } from './settingsTransfer.ts'
 import { appRouteDataDirectory, recoveryEntryName } from '../platform/paths.ts'
 import { atomicWrite, readOptional, withLock } from '../storage/localState.ts'
 import { OperationTimings } from './operationTimings.ts'
@@ -15,7 +15,7 @@ import { createUpstreamDiscovery, type DiscoverUpstreams } from '../platform/ups
 import { selectUpstream, type ResolvedUpstream } from '../platform/upstreamPorts.ts'
 import { processLeaseFile, type ProcessRouting, type ProcessNetwork } from '../platform/windows/processRouter.ts'
 import type { WindowsRoutingStatus } from '../../shared/windowsProcessRouting.ts'
-import { isUpstreamClient, type UpstreamMode } from '../../shared/upstream.ts'
+import { isUpstreamClient, validPort, validUpstreamPreference, type UpstreamMode, type UpstreamPreference } from '../../shared/upstream.ts'
 
 interface Entry extends ManagedApplication { port: number; mode: 'direct' | 'proxy'; windowsProcess?: true }
 interface Configuration { version: 1; revision: string; upstreamMode?: UpstreamMode; upstreamPort?: number; processLease?: string; entries: Entry[] }
@@ -24,7 +24,6 @@ const empty = (): Configuration => ({ version: 1, revision: 'initial', entries: 
 const fixedUpstream = 'upstream'
 // 旧版已明确指定的端口继续使用手动模式。没有指定端口的资料默认自动跟随。
 const configuredMode = (state: Configuration): UpstreamMode => state.upstreamMode ?? (state.upstreamPort === undefined ? 'auto' : 'manual')
-const validPort = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 65535
 const changed = '本地分流设置已变化，请刷新后重试。'
 export const externalWriteDisabled = '上游由原客户端管理。AppRoute 只修改自己的本地入口。'
 const corrupt = '本地分流记录无法校验，已停止入口。请检查备份。'
@@ -167,9 +166,10 @@ export class LocalRoutingService {
       }
     }
   }
-  async state(): Promise<RoutingState> {
+  async state() {
     const state = await this.read()
-    return { revision: state.revision, managed: state.entries }
+    const localUpstream: UpstreamPreference = { mode: configuredMode(state), ...(state.upstreamPort === undefined ? {} : { port: state.upstreamPort }) }
+    return { revision: state.revision, managed: state.entries, localUpstream }
   }
   async status(): Promise<IntegrationStatus> {
     return this.run(async () => {
@@ -216,14 +216,17 @@ export class LocalRoutingService {
     }))
     return this.status()
   }
-  async applyAutomatically(request: ApplyRequest, _source?: string, context?: { exceptions?: Map<string, unknown[]> }): Promise<AutomaticApplyResult> {
+  async applyAutomatically(request: ApplyRequest, _source?: string, context?: Omit<ImportedRoutingOptions, 'exceptions'> & { exceptions?: Map<string, unknown[]> }): Promise<AutomaticApplyResult> {
     if (request?.proxyStrategy || request?.proxyGroup || request?.missingTargetAction) throw new Error(externalWriteDisabled)
     await this.prepareRecovery()
     await this.run(() => withLock(path.join(this.root, 'local-routing-lock'), async () => {
       const state = await this.read()
       if (request?.revision !== state.revision) throw new Error(changed)
       if (this.closed) throw new Error(changed)
-      if (!Array.isArray(request.applications) || !request.applications.length || request.applications.length > 100) throw new Error('请选择 1 至 100 个应用。')
+      const preference = context?.upstream
+      if (preference && !validUpstreamPreference(preference)) throw new Error('上游选择无效。')
+      const upstreamPort = preference ? preference.port : state.upstreamPort
+      if (!Array.isArray(request.applications) || (!request.applications.length && !preference) || request.applications.length > 100) throw new Error('请选择 1 至 100 个应用。')
       const entries = new Map(state.entries.map(entry => [entry.id, entry]))
       const reserved = new Map<string, Listener>(), seen = new Set<string>()
       try {
@@ -238,19 +241,23 @@ export class LocalRoutingService {
           const verified = useProcess ? await this.windows!.identify(app) : app
           const identity = applicationEntry(verified)
           if (useProcess) { identity.processPaths = verified.processPaths; identity.processes = verified.processes }
-          if (existing && !this.listeners.has(app.id)) {
-            try { reserved.set(app.id, await this.open(app.id, existing.port)) }
-            catch { throw new Error('端口被占用或不可用') }
+          const requestedPort = context?.ports?.get(app.id)
+          if (requestedPort !== undefined && (!validPort(requestedPort) || requestedPort < 1024)) throw new Error('本地端口冲突，请重新选择。')
+          let port = requestedPort ?? existing?.port
+          if (!port || this.listeners.get(app.id)?.port !== port) {
+            try {
+              const listener = await this.open(app.id, port ?? 0)
+              reserved.set(app.id, listener); port = listener.port
+            } catch { throw new Error('端口被占用或不可用') }
           }
-          let port = existing?.port
-          if (!port) { const listener = await this.open(app.id, 0); reserved.set(app.id, listener); port = listener.port }
-          if (port === state.upstreamPort || port === this.upstream.port) throw new Error('本地端口冲突，请重新选择。')
+          if (port === upstreamPort || port === this.upstream.port) throw new Error('本地端口冲突，请重新选择。')
           const exceptions = context?.exceptions?.get(app.id) ?? existing?.domainExceptions ?? []
           const domainExceptions = bindDomainExceptions(exceptions, fixedUpstream)
           if (useProcess && domainExceptions.length) throw new Error('按进程分流需要先清空此应用的域名例外。')
           entries.set(app.id, { ...identity, mode: app.mode, port, ...(useProcess ? { windowsProcess: true } : {}), ...(domainExceptions.length ? { domainExceptions } : {}) })
         }
-        const next = { ...state, revision: randomUUID(), entries: [...entries.values()] }
+        if (upstreamPort && [...entries.values()].some(entry => entry.port === upstreamPort)) throw new Error('本地端口冲突，请重新选择。')
+        const next = { ...state, ...(preference ? { upstreamMode: preference.mode, upstreamPort } : {}), revision: randomUUID(), entries: [...entries.values()] }
         if (next.entries.some(e => e.windowsProcess) && this.windows) next.processLease = await this.windows.lease(state.processLease)
         else delete next.processLease
         parseConfiguration(JSON.stringify(next))
@@ -262,7 +269,7 @@ export class LocalRoutingService {
           await this.nativeSync(state).catch(() => this.windows?.close())
           throw error
         }
-        for (const [id, listener] of reserved) this.listeners.set(id, listener)
+        for (const [id, listener] of reserved) { this.listeners.get(id)?.close(); this.listeners.set(id, listener) }
         reserved.clear()
         await this.synchronize(next)
       } finally { for (const listener of reserved.values()) listener.close() }

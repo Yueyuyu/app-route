@@ -5,7 +5,9 @@ import type { ImportRow, SettingsDifference, SettingsPreview } from '../../share
 import type { ProxyStrategy } from '../../shared/proxyStrategy'
 import { languageNames, type LanguagePreference } from '../../shared/i18n/language'
 
-const fieldNames = { name: '应用名称', category: '分类', mode: '联网方式', favorite: '收藏', path: '程序路径', domainExceptions: '域名例外' }
+import { upstreamClientNames, type UpstreamPreference } from '../../shared/upstream'
+
+const fieldNames = { localPort: '应用入口端口', name: '应用名称', category: '分类', mode: '联网方式', favorite: '收藏', path: '程序路径', domainExceptions: '域名例外' }
 function displayValue(field: SettingsDifference['field'], value: string | boolean) {
   if (field === 'mode') return t(routeLabels[value as keyof typeof routeLabels])
   if (field === 'favorite') return t(value ? '已收藏' : '未收藏')
@@ -26,9 +28,11 @@ function strategyLabel(strategy?: ProxyStrategy) {
   return strategy.mode === 'existing' ? strategy.group : t(strategy.mode === 'fallback' ? '故障备用' : '延迟优先') + ' · ' + strategy.nodes.join('、')
 }
 export function ImportGlobalDifferences({ preview }: { preview: SettingsPreview }) {
+  const upstream = (pref: UpstreamPreference) => pref.mode === 'manual' ? '127.0.0.1:' + pref.port : t(pref.mode === 'auto' ? '自动识别' : upstreamClientNames[pref.mode])
   const language = (value: LanguagePreference) => value === 'system' ? t('跟随系统') : languageNames[value]
   return <Collapse className="import-global-differences" items={[{ key: 'global', label: t('语言与策略差异'), children: <Descriptions column={1} size="small" items={[
     { key: 'language', label: t('显示语言'), children: `${language(preview.currentLanguage)} → ${language(preview.language ?? preview.currentLanguage)}` },
+    ...(preview.localUpstream && preview.currentUpstream ? [{ key: 'upstream', label: t('上游代理客户端'), children: upstream(preview.currentUpstream) + ' → ' + upstream(preview.localUpstream) }] : []),
     { key: 'strategy', label: t('代理策略'), children: <div className="break-text">{strategyLabel(preview.currentStrategy)} → {strategyLabel(preview.proxyStrategy ?? preview.currentStrategy)}</div> },
   ]} /> }]} />
 }

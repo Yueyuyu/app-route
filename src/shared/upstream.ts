@@ -5,6 +5,15 @@ export const upstreamClientNames = {
 } as const
 export type UpstreamClient = keyof typeof upstreamClientNames
 export type UpstreamMode = 'auto' | 'manual' | UpstreamClient
+export interface UpstreamPreference { mode: UpstreamMode; port?: number }
+export function validPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535
+}
+export function validUpstreamPreference(input: unknown): input is UpstreamPreference {
+  if (!input || typeof input !== 'object' || !('mode' in input)) return false
+  const port = 'port' in input ? input.port : undefined
+  return input.mode === 'manual' ? validPort(port) : (input.mode === 'auto' || isUpstreamClient(input.mode)) && port === undefined
+}
 export function isUpstreamClient(value: unknown): value is UpstreamClient {
   return typeof value === 'string' && Object.hasOwn(upstreamClientNames, value)
 }
