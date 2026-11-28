@@ -127,11 +127,17 @@ export async function listenForApplication(port: number, outlet: (host: string) 
       const { choice, socket } = connection
       const agent = new http.Agent()
       agent.createConnection = () => socket
+      const readBeforeRequest = socket.bytesRead
       const peer = http.request({ hostname: target.host, port: target.port, path: target.url.pathname + target.url.search, agent,
         method: req.method, headers: { ...headersForPeer(req.headers), host: target.url.host } }, incoming => {
         observed(choice)
-        incoming.once('data', data => processObservations.get(req.socket)?.(data.length, choice.mode))
-        res.writeHead(incoming.statusCode ?? 502, headersForPeer(incoming.headers))
+        const proof = processObservations.get(req.socket)
+        const status = incoming.statusCode ?? 502
+        const received = socket.bytesRead - readBeforeRequest
+        // HEAD 和重定向可能只有响应头。从发送目标请求前计数，排除上游 CONNECT 的握手字节。
+        if (proof && received > 0 && status >= 200 && status < 400) proof(received, choice.mode)
+        else if (proof) incoming.once('data', data => proof(data.length, choice.mode))
+        res.writeHead(status, headersForPeer(incoming.headers))
         incoming.on('error', () => res.destroy())
         incoming.pipe(res)
       })

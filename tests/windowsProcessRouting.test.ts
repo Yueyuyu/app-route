@@ -18,7 +18,11 @@ const app: Application = { id: 'music', name: 'Music', mode: 'direct', source: '
 function auth(rule: number, key: string) { return 'Basic ' + Buffer.from('421/' + rule + '/Music.exe:' + key).toString('base64') }
 async function fixture(t: TestContext, family = async (a: Application, _verified?: string[]): Promise<Application> => ({ ...a, processPaths: [a.path!], processes: ['Music.exe'] })) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'app-route-native-'))
-  const origin = http.createServer((_req,res) => res.end('native-path'))
+  const origin = http.createServer((req, res) => {
+    if (req.url === '/redirect') res.writeHead(302, { location: '/song', 'content-length': '0' }).end()
+    else if (req.url === '/unavailable') res.writeHead(502, { 'content-length': '0' }).end()
+    else res.end('native-path')
+  })
   origin.listen(0, '127.0.0.1'); await once(origin,'listening')
   const dial = () => net.connect((origin.address() as net.AddressInfo).port, '127.0.0.1')
   let nextId = 100, closes = 0, secret = '', failNext = false, present = true
@@ -123,7 +127,12 @@ test('真实套接字验证进程命中与出口，拒绝伪造来源、控制�
   assert.match(await exchange(endpoint.port,outer(7890,auth(rule,'0'.repeat(48)))),/400/)
   assert.match(await exchange(endpoint.port,outer(9090,auth(rule,f.key()))),/400/)
   assert.match(await exchange(endpoint.port,outer(7890,auth(rule,f.key())),outer(7890,auth(rule,f.key()))),/400/)
+  const redirect = inner.replace('/song', '/redirect')
+  assert.match(await exchange(endpoint.port, redirect), /302 Found/)
+  assert.match(await exchange(endpoint.port, outer(7890,auth(rule,f.key())), inner.replace('/song', '/unavailable')), /502 Bad Gateway/)
   assert.equal(f.router.state(app.id)?.evidence,undefined)
+  assert.match(await exchange(endpoint.port, outer(7890,auth(rule,f.key())), redirect), /302 Found/)
+  assert.ok((f.router.state(app.id)?.evidence?.received ?? 0) > 0, '经进程入口收到目标的无正文重定向也应验证连接')
   assert.match(await exchange(endpoint.port,outer(7890,auth(rule,f.key())),inner),/native-path/)
   const verified = await f.service.status()
   assert.equal(routingPresentation(app,verified).label,'已验证进程连接')
