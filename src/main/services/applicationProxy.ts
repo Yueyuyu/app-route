@@ -57,6 +57,12 @@ function openUpstream(target: Target, upstream: number, signal: AbortSignal): Pr
   })
 }
 
+/** 复用应用实际使用的 CONNECT 握手；不经过应用入口，不产生应用验证记录。 */
+export async function checkUpstreamConnection(port: number) {
+  const socket = await openUpstream(targetFor('github.com:443', true), port, AbortSignal.timeout(4000))
+  socket.destroy()
+}
+
 export async function listenForApplication(port: number, outlet: (host: string) => ApplicationOutlet | undefined | Promise<ApplicationOutlet | undefined>,
   observed: (choice: ApplicationOutlet) => void, direct = dialDirect, systemProxyPorts: () => readonly number[] = () => [],
   authenticate?: (header?: string) => ((bytes: number, mode: ApplicationOutlet['mode']) => void) | undefined) {

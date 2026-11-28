@@ -40,6 +40,28 @@ async function fixture(t: TestContext) {
   t.after(async () => { service.close(); direct.close(); await fs.rm(base, { recursive: true, force: true }) })
   return { root, service, listener }
 }
+test('网络自检通过真实上游握手区分未发现、拒绝连接与可用，探测不计作应用流量', async t => {
+  const { service } = await fixture(t)
+  const direct = await service.applyAutomatically({ revision: 'initial', applications: [player] })
+  assert.equal((await service.diagnose()).length, 1)
+  const proxy = await service.applyAutomatically({ revision: direct.status.revision, applications: [{ ...player, mode: 'proxy' }] })
+  assert.equal((await service.diagnose()).find(check => check.name === '上游连接测试')?.ok, false)
+  let accept = false
+  const targets: string[] = []
+  const upstream = http.createServer()
+  upstream.on('connect', (req, socket) => {
+    targets.push(req.url!)
+    socket.end(accept ? 'HTTP/1.1 200 OK\r\n\r\n' : 'HTTP/1.1 503 Unavailable\r\n\r\n')
+  })
+  const port = await listen(upstream)
+  t.after(() => { upstream.close() })
+  await service.setUpstream({ revision: proxy.status.revision, mode: 'manual', port })
+  assert.equal((await service.diagnose()).at(-1)?.ok, false)
+  accept = true
+  assert.equal((await service.diagnose()).at(-1)?.ok, true)
+  assert.deepEqual(targets, ['github.com:443', 'github.com:443'])
+  assert.equal((await service.status()).localRouting?.entries[0].lastForwardedAt, undefined)
+})
 test('同一个应用入口实际转发直连 HTTP、固定上游 HTTP/CONNECT；上游停机不直连', async t => {
   const { service, root, listener } = await fixture(t)
   const calls: string[] = []

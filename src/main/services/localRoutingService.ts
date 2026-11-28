@@ -10,7 +10,7 @@ import type { RoutingState } from './routingService.ts'
 import { appRouteDataDirectory, recoveryEntryName } from '../platform/paths.ts'
 import { atomicWrite, readOptional, withLock } from '../storage/localState.ts'
 import { OperationTimings } from './operationTimings.ts'
-import { listenForApplication, type ApplicationOutlet } from './applicationProxy.ts'
+import { checkUpstreamConnection, listenForApplication, type ApplicationOutlet } from './applicationProxy.ts'
 import { createUpstreamDiscovery, type DiscoverUpstreams } from '../platform/upstreamDiscovery.ts'
 import { selectUpstream, type ResolvedUpstream } from '../platform/upstreamPorts.ts'
 import { processLeaseFile, type ProcessRouting, type ProcessNetwork } from '../platform/windows/processRouter.ts'
@@ -297,7 +297,21 @@ export class LocalRoutingService {
   }
   async diagnose(): Promise<DiagnosticCheck[]> {
     const status = await this.status()
-    return [{ name: '本地分流入口', ok: status.rulesLoaded, detail: status.rulesLoaded ? '已核对本机监听端口。' : '本地记录或监听端口需要检查。' }]
+    const checks = [{ name: '本地分流入口', ok: status.rulesLoaded && status.connected, detail: status.rulesLoaded && status.connected ? '已核对本机监听端口。' : '本地记录或监听端口需要检查。' }]
+    if (!status.managed.some(app => app.mode === 'proxy' || app.domainExceptions?.some(rule => rule.mode === 'proxy'))) return checks
+    const upstream = status.localRouting?.upstream
+    let detail = '未找到可用的上游。请检查入口设置。'
+    let ok = false
+    if (upstream?.state === 'ambiguous') detail = '发现多个上游，请选择要使用的客户端。'
+    if (upstream?.state === 'ready' && upstream.port) {
+      try {
+        await checkUpstreamConnection(upstream.port)
+        ok = true
+        detail = '上游已接受到 github.com:443 的连接。'
+      } catch { detail = '上游未能建立到 github.com:443 的连接。' }
+    }
+    checks.push({ name: '上游连接测试', ok, detail })
+    return checks
   }
   close() {
     this.closed = true
