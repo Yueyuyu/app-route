@@ -29,7 +29,7 @@ export interface ProcessRouting {
   status(): Promise<WindowsRoutingStatus>
   enable(): Promise<void>
   lease(previous?: string): Promise<string>
-  identify(application: Application): Promise<Application>
+  identify(application: Application, verifiedPaths?: string[]): Promise<Application>
   sync(entries: ProcessEntry[], lease: string | undefined, network: ProcessNetwork): Promise<void>
   inspect(): Promise<void>
   evidenceFor(id: string, header?: string): ((received: number, mode: 'direct' | 'proxy') => void) | undefined
@@ -52,8 +52,8 @@ export class WindowsProcessRouter implements ProcessRouting {
     this.directory = directory; this.open = open; this.probe = probe; this.family = family
     this.guard = path.join(root, processLeaseFile)
   }
-  async identify(app: Application) {
-    const found = await this.family({ ...app, processPaths: undefined, processWarnings: undefined, processes: [processBasename(app.path!)] })
+  async identify(app: Application, verifiedPaths?: string[]) {
+    const found = await this.family({ ...app, processPaths: undefined, processWarnings: undefined, processes: [processBasename(app.path!)] }, verifiedPaths, verifiedPaths !== undefined)
     const paths = (found.processPaths ?? []).filter(file => {
       if (protectedProcessPath(file) || /[;,]/.test(file) || file.length >= 260) return false
       try { assertNoSystemHostRouting([{ ...app, path: file, processes: [processBasename(file)], processPaths: [file] }]); return true } catch { return false }

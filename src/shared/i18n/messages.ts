@@ -133,6 +133,8 @@ export const messages: Record<string, readonly [string, string, string]> = {
   "本地端口冲突，请重新选择。": ["Local port conflict. Choose another port.","ポートが競合しています。別のポートを選択してください。","Conflit de ports. Choisissez un autre port."],
   "AppRoute 本地入口已停用。已接入的应用请恢复原代理设置。": ["Local endpoints were stopped. Restore each connected app’s original proxy setting.","ローカル接続先を停止しました。各アプリの元のプロキシ設定に戻してください。","Les points d’accès ont été arrêtés. Rétablissez le proxy initial de chaque application."],
   "已核对本机监听端口。": ["Local listening ports checked.","ローカル待受ポートを確認しました。","Ports locaux en écoute vérifiés."],
+  "辅助进程": ["Helper processes","補助プロセス","Processus auxiliaires"],
+  "辅助进程核对未完成，将自动重试。": ["Could not finish checking helper processes. AppRoute will retry.","補助プロセスの確認が完了していません。自動的に再試行します。","La vérification des processus auxiliaires est incomplète. AppRoute réessaiera."],
   "上游连接测试": ["Upstream connection test","上流接続テスト","Test de connexion au proxy amont"],
   "未找到可用的上游。请检查入口设置。": ["No upstream found. Check the endpoint settings.","利用できる上流がありません。入口設定を確認してください。","Aucun proxy amont trouvé. Vérifiez les réglages du point d’entrée."],
   "发现多个上游，请选择要使用的客户端。": ["Multiple upstreams found. Choose a client.","複数の上流が見つかりました。使用するクライアントを選択してください。","Plusieurs proxys amont détectés. Choisissez un client."],

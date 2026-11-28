@@ -68,6 +68,9 @@ export class LocalRoutingService {
   private readonly listeners = new Map<string, Listener>()
   private readonly lastForward = new Map<string, { at: string; mode: ApplicationOutlet['mode'] }>()
   private upstream: ResolvedUpstream = { mode: 'auto', state: 'unavailable', candidates: [] }
+  private refreshingFamilies = false
+  private nextFamilyCheck = 0
+  private familyWarning?: string
   private upstreamGeneration = 0
   private systemPorts: number[] = []
   private readonly discover: DiscoverUpstreams
@@ -171,6 +174,44 @@ export class LocalRoutingService {
     const localUpstream: UpstreamPreference = { mode: configuredMode(state), ...(state.upstreamPort === undefined ? {} : { port: state.upstreamPort }) }
     return { revision: state.revision, managed: state.entries, localUpstream }
   }
+  /** 进程树扫描在写锁外执行。用户切换或离线恢复优先，旧扫描不能复活规则。 */
+  async refreshProcessFamilies() {
+    if (!this.windows || this.closed || this.refreshingFamilies || Date.now() < this.nextFamilyCheck) return
+    this.refreshingFamilies = true
+    try {
+      const state = await this.read()
+      const active = state.entries.filter(entry => entry.windowsProcess)
+      if (!active.length) { this.familyWarning = undefined; return }
+      this.nextFamilyCheck = Date.now() + 10_000
+      const updates = new Map<string, Entry>()
+      let failed = false
+      // 并行读取共享同一次 Windows 进程快照。定时刷新只检查运行中的后代。
+      await Promise.all(active.map(async entry => {
+        try {
+          const app = { ...entry, path: entry.processPaths![0], source: 'manual' as const, category: '' }
+          const found = await this.windows!.identify(app, entry.processPaths)
+          if (found.processPaths?.some(file => !entry.processPaths!.some(old => processPathKey(old) === processPathKey(file)))) {
+            updates.set(entry.id, { ...entry, processPaths: found.processPaths, processes: found.processes })
+          }
+        } catch { failed = true }
+      }))
+      await this.run(() => withLock(path.join(this.root, 'local-routing-lock'), async () => {
+        if (this.closed || (await this.read()).revision !== state.revision) return
+        this.familyWarning = failed ? '辅助进程核对未完成，将自动重试。' : undefined
+        if (!updates.size) return
+        const next = { ...state, revision: randomUUID(), entries: state.entries.map(entry => updates.get(entry.id) ?? entry) }
+        try {
+          await this.nativeSync(next)
+          await atomicWrite(this.statePath, JSON.stringify(next))
+        } catch (error) {
+          await this.nativeSync(state).catch(() => this.windows?.close())
+          throw error
+        }
+        await this.synchronize(next)
+      }))
+    } catch { this.familyWarning = '辅助进程核对未完成，将自动重试。' }
+    finally { this.refreshingFamilies = false }
+  }
   async status(): Promise<IntegrationStatus> {
     return this.run(async () => {
       let dataIssue = false
@@ -197,7 +238,7 @@ export class LocalRoutingService {
       return { revision: state.revision, connected: !dataIssue && !this.closed, dataIssue, observedAt: new Date().toISOString(),
         managed: state.entries, choices: [], evidence: [], rulesLoaded: !dataIssue && entries.every(entry => entry.listening && entry.processRoute?.active !== false),
         recoveryPath: this.recoveryPath, recoveryReady: this.recoveryVerified,
-        localRouting: { upstream, upstreamPort: upstream.port, entries, legacyCount, windows }, warning: dataIssue ? corrupt : undefined }
+        localRouting: { upstream, upstreamPort: upstream.port, entries, legacyCount, windows }, warning: dataIssue ? corrupt : this.familyWarning }
     })
   }
   async setUpstream(input: { revision: string; mode?: UpstreamMode; port?: number }) {
@@ -296,6 +337,7 @@ export class LocalRoutingService {
       const guard = path.join(this.root, processLeaseFile)
       if (state.processLease || await readOptional(guard) !== null) await atomicWrite(guard, randomUUID())
       this.windows?.close()
+      this.familyWarning = undefined
       const next = { ...state, processLease: undefined, revision: randomUUID(), entries: [] }
       if (damaged || state.entries.length) await atomicWrite(this.statePath, JSON.stringify(next))
       await this.synchronize(next)
@@ -305,6 +347,7 @@ export class LocalRoutingService {
   async diagnose(): Promise<DiagnosticCheck[]> {
     const status = await this.status()
     const checks = [{ name: '本地分流入口', ok: status.rulesLoaded && status.connected, detail: status.rulesLoaded && status.connected ? '已核对本机监听端口。' : '本地记录或监听端口需要检查。' }]
+    if (this.familyWarning) checks.push({ name: '辅助进程', ok: false, detail: this.familyWarning })
     if (!status.managed.some(app => app.mode === 'proxy' || app.domainExceptions?.some(rule => rule.mode === 'proxy'))) return checks
     const upstream = status.localRouting?.upstream
     let detail = '未找到可用的上游。请检查入口设置。'

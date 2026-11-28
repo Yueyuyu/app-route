@@ -15,7 +15,7 @@ import type { WindowsRoutingStatus } from '../src/shared/windowsProcessRouting.t
 
 const app: Application = { id: 'music', name: 'Music', mode: 'direct', source: 'scan', path: 'C:\\Apps\\Music\\Music.exe', processes: ['Music.exe'], category: '' }
 function auth(rule: number, key: string) { return 'Basic ' + Buffer.from('421/' + rule + '/Music.exe:' + key).toString('base64') }
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, family = async (a: Application, _verified?: string[]): Promise<Application> => ({ ...a, processPaths: [a.path!], processes: ['Music.exe'] })) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'app-route-native-'))
   const origin = http.createServer((_req,res) => res.end('native-path'))
   origin.listen(0, '127.0.0.1'); await once(origin,'listening')
@@ -44,7 +44,7 @@ async function fixture(t: TestContext) {
       }
       const out = Buffer.alloc(4); out.writeUInt32LE(result); return out
     },
-  }), async () => false, async a => ({ ...a, processPaths: [a.path!], processes: ['Music.exe'] }))
+  }), async () => false, family)
   const listener: typeof listenForApplication = (port,outlet,seen,_direct,system,proof) => listenForApplication(port,outlet,seen,dial,system,proof)
   const service = new LocalRoutingService(root,listener,undefined,async () => [{ client:'flclash',pid:77,port:7890,system:true,rank:0 }],router)
   t.after(async () => { service.close(); origin.close(); await fs.rm(root,{ recursive:true,force:true }) })
@@ -64,6 +64,36 @@ function exchange(port: number, data: string, after?: string): Promise<string> {
     socket.on('close',() => resolve(output))
   })
 }
+test('进程分流会补入晚启动的可信辅助进程，核对和撤销并发时保留用户的新选择', async t => {
+  const helper = 'C:\\Apps\\Music\\Helpers\\Player.exe'
+  let calls = 0, hold = false
+  let entered!: () => void, resume!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  const paused = new Promise<void>(resolve => { resume = resolve })
+  const family = async (a: Application, previous?: string[]) => {
+    calls++
+    if (previous && hold) { entered(); await paused }
+    const paths = previous ? [a.path!, helper] : [a.path!]
+    return { ...a, processPaths: paths, processes: paths.map(file => path.win32.basename(file)) }
+  }
+  const f = await fixture(t, family)
+  await f.service.applyAutomatically({ revision: 'initial', applications: [app] })
+  const poll = async (service: LocalRoutingService) => { await service.status(); await service.refreshProcessFamilies?.() }
+  await poll(f.service)
+  await poll(f.service)
+  assert.equal(calls, 2)
+  assert.deepEqual((await f.service.state()).managed[0].processPaths, [app.path, helper])
+  assert.ok(f.rules.some(rule => rule.paths.split(';').includes(helper)))
+  const other = await fixture(t, family)
+  await other.service.applyAutomatically({ revision: 'initial', applications: [app] })
+  hold = true
+  const refresh = other.service.refreshProcessFamilies()
+  await started
+  await other.service.recoverAll()
+  resume(); await refresh
+  assert.equal((await other.service.state()).managed.length, 0)
+  assert.equal(other.router.state(app.id), undefined)
+})
 test('真实套接字验证进程命中与出口，拒绝伪造来源、控制端口及递归 CONNECT', async t => {
   const f = await fixture(t)
   const before = await f.service.status()

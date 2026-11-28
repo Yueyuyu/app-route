@@ -103,7 +103,7 @@ let checking = false
 const monitor = setInterval(async () => {
   if (mutations || checking || disconnected || upgradePreparing) return
   checking = true
-  try { await service.status() }
+  try { await service.status(); await service.refreshProcessFamilies() }
   catch { /* 下次刷新继续核对本地入口。 */ }
   finally { checking = false; if (disconnected && !mutations) process.exit(0) }
 }, 3000)
